@@ -1,0 +1,50 @@
+name: Save episode results automatically
+
+on:
+  schedule:
+    - cron: "0 13 * * 5"   # Friday 8 a.m. ET (EST; 9 a.m. during daylight time)
+    - cron: "0 21 * * 5"   # Friday 4 p.m. ET: retry if Wikipedia was slow
+    - cron: "0 15 * * 6"   # Saturday 10 a.m. ET: last try, reports if still missing
+  workflow_dispatch:       # Actions tab > this workflow > Run workflow
+    inputs:
+      dry_run:
+        description: "Dry run: read and check, but save nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: trust-fund-results
+  cancel-in-progress: false
+
+jobs:
+  results:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Firebase admin library
+        run: npm install --no-save --no-audit --no-fund firebase-admin@12
+      - name: Read Wikipedia and save results
+        run: node scripts/auto-results.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
+          LAST_TRY: ${{ (github.event.schedule == '0 15 * * 6' || github.event_name == 'workflow_dispatch') && '1' || '' }}
+      - name: Post a summary as an issue (GitHub emails it to you)
+        if: always() && hashFiles('auto-summary.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="$(head -n 1 auto-summary.md)"
+          tail -n +2 auto-summary.md > body.md
+          label="$(cat auto-status)"
+          gh label create "results-$label" --color "$([ "$label" = saved ] && echo 2da44e || echo d1242f)" 2>/dev/null || true
+          gh issue create --title "$title" --body-file body.md --label "results-$label" --assignee "${{ github.repository_owner }}"

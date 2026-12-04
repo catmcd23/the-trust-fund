@@ -3,7 +3,7 @@
 // Access is enforced by firestore.rules (admins/{uid} must exist), not by this page.
 
 import { PLAYERS, WEEKS, FINALE_EPISODE, playerById } from './data.js';
-import { castStatus, loggedEpisodes, rankTeams, weekOfEpisode } from './scoring.js';
+import { castStatus, loggedEpisodes, buildLeaderboard } from './scoring.js';
 import { getStore, DEMO } from './store.js';
 
 const root = document.getElementById('admin');
@@ -78,22 +78,8 @@ function render() {
 // Only public fields go in: name, points, rank, and the captain for the last aired week.
 async function rebuildLeaderboard() {
   const teams = await S.store.listTeams();
-  const ranked = rankTeams(teams, S.results);
-  const lastEp = loggedEpisodes(S.results).at(-1) ?? null;
-  const week = lastEp ? weekOfEpisode(lastEp) : null;
-  await S.store.saveLeaderboard({
-    afterEpisode: lastEp,
-    updatedAt: new Date().toISOString(),
-    rows: ranked.map((t) => ({
-      uid: t.uid,
-      name: t.displayName || 'Player',
-      total: t.score.total,
-      rank: t.rank,
-      correctWinner: t.score.correctWinner,
-      captain: week ? t.captains?.[week] || null : null,
-    })),
-  });
-  return ranked.length;
+  await S.store.saveLeaderboard(buildLeaderboard(teams, S.results));
+  return teams.length;
 }
 
 root.addEventListener('change', (e) => {

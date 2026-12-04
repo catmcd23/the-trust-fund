@@ -42,6 +42,7 @@ Open http://localhost:8000/?demo. Useful in demo mode:
 | `privacy.html` | Privacy policy. **Fill in the two [BRACKETED] placeholders before launch.** |
 | `js/data.js` | Cast, tiers and episode schedule. Edit this to move players between tiers. |
 | `js/scoring.js` | All game rules and scoring, with no UI. |
+| `.github/workflows/results.yml`, `scripts/auto-results.js` | Automatic results job (see below) |
 | `js/store.js` | Firebase backend, plus the demo backend |
 | `js/firebase-config.js` | Paste your Firebase config here |
 | `firestore.rules` | Security rules: who can read and write what. **Generated:** run `npm run rules` after changing the schedule in `js/data.js`, then paste into Firebase. |
@@ -75,7 +76,29 @@ No build step: plain HTML, CSS and JavaScript modules.
 
 Teams are private so nobody can see anyone else's upcoming captain. The leaderboard only shows captains for episodes that have aired. A typical visit costs about 6 database reads, so the free plan's 50,000 reads a day covers roughly 8,000 visits.
 
-## Each episode (about 5 minutes)
+## Automatic results
+
+`.github/workflows/results.yml` runs the morning after each episode (Friday 8 a.m. ET, retrying Friday afternoon and Saturday morning). It:
+
+1. finds episodes that have aired but have no results,
+2. reads the season's Wikipedia article and uses Claude to pull out who was murdered, banished (or left) and who won a shield,
+3. checks it against the cast and the game so far (real names only, nobody out twice, a sensible number out, finalists still in the game). Anything that doesn't add up is **not saved**,
+4. saves the results, rebuilds the leaderboard, and opens a GitHub issue with what it saved. GitHub emails you the issue.
+
+If something is wrong, fix it on `admin.html`. If Wikipedia still hasn't covered an episode by Saturday, you get an issue asking you to log it by hand.
+
+**One-time setup** (repo Settings › Secrets and variables › Actions › New repository secret):
+
+| Secret | Where to get it |
+|---|---|
+| `FIREBASE_SERVICE_ACCOUNT` | Firebase console (project **the-trust-fund**) › Project settings › Service accounts › Generate new private key. Paste the whole downloaded file. |
+| `ANTHROPIC_API_KEY` | console.anthropic.com › API keys. Needs a few dollars of credit; a season costs a few dollars at most. |
+
+To test: Actions tab › "Save episode results automatically" › Run workflow, tick "Dry run". Before the premiere it just reports that there's nothing to do.
+
+Logic lives in `scripts/lib/auto.js` (tested in `tests/auto.test.js`); the job itself is `scripts/auto-results.js`.
+
+## Logging results by hand (backup, about 5 minutes)
 
 Open `admin.html`, the next episode is selected automatically. Mark who was murdered or banished and who won a shield, then Save. Saving rebuilds the leaderboard. For the finale, also tick the finalists and pick the winner. Re-saving an episode fixes mistakes and recalculates everyone's scores.
 

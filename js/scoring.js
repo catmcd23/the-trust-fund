@@ -165,3 +165,23 @@ export function addReplacement(team, tier, playerId, results, now = new Date()) 
   replacements.push({ tier, playerId, fromEpisode: ep });
   return { replacements };
 }
+
+// The saved leaderboard document. Used by the admin page and the automatic results job,
+// so both score exactly the same way. Only public fields go in.
+export function buildLeaderboard(teams, results, nowIso = new Date().toISOString()) {
+  const ranked = rankTeams(teams, results);
+  const lastEp = loggedEpisodes(results).at(-1) ?? null;
+  const week = lastEp ? weekOfEpisode(lastEp) : null;
+  return {
+    afterEpisode: lastEp,
+    updatedAt: nowIso,
+    rows: ranked.map((t) => ({
+      uid: t.uid,
+      name: t.displayName || 'Player',
+      total: t.score.total,
+      rank: t.rank,
+      correctWinner: t.score.correctWinner,
+      captain: week ? t.captains?.[week] || null : null,
+    })),
+  };
+}
