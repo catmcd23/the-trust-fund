@@ -14,7 +14,7 @@ const app = document.getElementById('app');
 const S = {
   store: null, user: null, profile: null, team: null, board: { rows: [] }, leagues: [], admin: false,
   results: { episodes: {}, season: {} },
-  draft: null, tab: 'all', friends: {}, draftCaps: {}, leagueBoards: {}, teamCtx: 'classic', draftTier: null, draftConfirm: null, castFilter: 'all', rulesTab: 'game', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
+  draft: null, tab: null, boardFrom: 'leagues', friends: {}, draftCaps: {}, leagueBoards: {}, teamCtx: 'classic', draftTier: null, draftConfirm: null, castFilter: 'all', rulesTab: 'game', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
 };
 
 // ---- Helpers -------------------------------------------------------------
@@ -33,7 +33,8 @@ const inviteLink = (id, name) => `${location.origin}${location.pathname}?join=${
 
 const icons = {
   team: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c2 .8 3.2 2.6 3.5 5.2"/></svg>',
-  leagues: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0V4zM7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3"/></svg>',
+  everyone: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0V4zM7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3"/></svg>',
+  leagues: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><circle cx="12" cy="2.8" r="1.4"/><circle cx="12" cy="21.2" r="1.4"/><circle cx="2.8" cy="12" r="1.4"/><circle cx="21.2" cy="12" r="1.4"/></svg>',
   rules: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6"/></svg>',
   castle: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V8h3v2h3V8h2v2h2V8h2v2h3V8h3v13"/><path d="M10 21v-5a2 2 0 014 0v5"/><path d="M3 21h18"/></svg>',
   crown: '<svg width="22" height="20" viewBox="0 0 24 24" fill="#FFB320" stroke="#2A1B10" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/></svg>',
@@ -111,7 +112,7 @@ async function act(fn) {
 
 function layout({ title, sub = '', meta = SEASON.label, body, nav = true, bare = false }) {
   const r = route();
-  const link = (to, label) => `<a href="#/${to}" ${r === to || (to === 'leagues' && r.startsWith('player/')) ? 'aria-current="page"' : ''}>${icons[to]}${label}</a>`;
+  const link = (to, label) => `<a href="#/${to}" ${r === to || (to === S.boardFrom && r.startsWith('player/')) ? 'aria-current="page"' : ''}>${icons[to]}${label}</a>`;
   const right = S.user ? `<span class="meta">${esc(meta)}</span>` : (r === 'join' ? '' : '<a class="signin-link" href="#/join">Sign in</a>');
   return `
     ${DEMO ? '<div class="demo-bar">Demo mode: everything is saved in this browser only.</div>' : ''}
@@ -123,16 +124,18 @@ function layout({ title, sub = '', meta = SEASON.label, body, nav = true, bare =
       ${S.msg ? `<p class="error" role="alert">${esc(S.msg)}</p>` : ''}
       ${body}
     </main>
-    ${nav && S.user ? `<nav class="nav oak" aria-label="Main">${link('home', 'Home')}${link('team', 'My team')}${link('leagues', 'Round table')}${link('castle', 'The castle')}</nav>` : ''}`;
+    ${nav && S.user ? `<nav class="nav oak" aria-label="Main">${link('home', 'Home')}${link('team', 'My team')}${link('everyone', 'Everyone')}${link('leagues', 'Round table')}${link('castle', 'The castle')}</nav>` : ''}`;
 }
 
 function render() {
   if (!S.store) return;
   let view;
+  if (route() === 'everyone' || route() === 'leagues') S.boardFrom = route();
   if (route() === 'home') view = homeView();
   else if (route() === 'invite' && !S.user) view = inviteView();
   else if (route() === 'rules' && !S.user) view = rulesView();
   else if (route() === 'castle') view = castleView();
+  else if (route() === 'everyone' && S.user) view = everyoneView();
   else if (!S.user) view = signInView();
   else if (!S.profile?.ageConfirmedAt) view = ageView();
   else if (route() === 'rules') view = rulesView();
@@ -302,7 +305,7 @@ function lockedView() {
   return layout({
     title: 'Teams are locked',
     sub: 'Picks closed when the season premiered. You can still follow the leaderboard.',
-    body: `<a class="btn primary block" href="#/leagues">See the leaderboard</a>`,
+    body: `<a class="btn primary block" href="#/everyone">See the leaderboard</a>`,
   });
 }
 
@@ -408,7 +411,9 @@ function playerView(uid) {
       .then((x) => { S.friends[uid] = x; render(); })
       .catch((e) => { console.error(e); S.friends[uid] = null; render(); });
   }
-  const back = `<a href="#/leagues" style="font-weight:700;text-decoration:none">← Round table</a>`;
+  const back = S.boardFrom === 'everyone'
+    ? '<a href="#/everyone" style="font-weight:700;text-decoration:none">← Everyone</a>'
+    : '<a href="#/leagues" style="font-weight:700;text-decoration:none">← Round table</a>';
   if (snap === undefined || snap === 'loading') return layout({ title: 'Loading…', body: back });
   if (!snap) {
     return layout({ title: 'Not revealed yet', body: `${back}<div class="card">Everyone's picks are revealed after teams lock at the premiere, once the first leaderboard update has run.</div>` });
@@ -970,19 +975,34 @@ function welcomeView() {
   });
 }
 
+function everyoneView() {
+  const rows = S.board.rows || [];
+  const started = !!S.board.afterEpisode;
+  return layout({
+    title: 'Everyone',
+    sub: 'Every team in the game, on one leaderboard.',
+    body: `
+      ${seasonTrack()}
+      ${started
+        ? `${podium(rows)}${honours(rows)}${leaderboard(rows, `All players · ${plural(rows.length, 'team')}`)}`
+        : `<div class="card stack"><b>Standings start after the premiere.</b>
+            <span class="sub">Episodes 1 and 2 air ${esc(fmt(SEASON.lockAt))}. Every team shows up here once the first results are in.</span></div>
+          <a class="btn block" href="#/leagues">Go to my leagues</a>`}`,
+  });
+}
+
 function leaguesView() {
   if (S.joinLeague?.members?.includes(S.user.uid) && !S.tabChosen) S.tab = S.joinLeague.id;
-  const tabs = [{ id: 'all', name: 'Everyone' }, ...S.leagues];
-  if (!tabs.some((x) => x.id === S.tab)) S.tab = 'all';
+  const tabs = S.leagues;
+  if (!tabs.some((x) => x.id === S.tab)) S.tab = tabs[0]?.id ?? null;
   const league = S.leagues.find((l) => l.id === S.tab);
   const started = !!S.board.afterEpisode;
 
   let body;
   if (!league) {
-    body = started
-      ? `${podium(S.board.rows || [])}${honours(S.board.rows || [])}${leaderboard(S.board.rows || [], `Everyone · ${plural(S.board.rows.length, 'team')}`)}`
-      : `<div class="card stack"><b>Standings start after the premiere.</b>
-          <span class="sub">Episodes 1 and 2 air ${esc(fmt(SEASON.lockAt))}. Until then, start a league and get your group chat in.</span></div>`;
+    body = S.creating ? '' : `<div class="card stack"><b>You're not in a league yet.</b>
+      <span class="sub">Start one and send the invite link to your group chat, or open a friend's invite link to join theirs. Everyone who plays is also on the <a href="#/everyone">Everyone</a> leaderboard.</span>
+      <button class="btn primary block" data-action="start-league">Start a league</button></div>`;
   } else if (isDraft(league)) {
     body = draftLeagueBody(league);
   } else {
@@ -1008,10 +1028,10 @@ function leaguesView() {
       ${S.joinLeague ? joinCard() : ''}
       ${seasonTrack()}
       ${S.creating ? createForm(true) : ''}
-      <div class="tabs" role="tablist" aria-label="Leaderboards">
+      ${tabs.length ? `<div class="tabs" role="tablist" aria-label="Your leagues">
         ${tabs.map((x) => `<button role="tab" aria-selected="${x.id === S.tab && !S.creating}" data-action="tab" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
         <button data-action="start-league" aria-pressed="${!!S.creating}" style="font-weight:700;color:var(--crimson)" aria-label="New league">+ New</button>
-      </div>
+      </div>` : ''}
       ${body}
       ${S.creating || league ? '' : createForm(false)}
       <p class="fine">${DISCLAIMER}</p>`,
@@ -1183,7 +1203,7 @@ app.addEventListener('click', (e) => {
     case 'start-league':
       if (!S.user) { intent.set('league'); location.hash = '#/join'; return; }
       if (!S.team) { intent.set('league'); location.hash = '#/pick'; return; }
-      S.creating = true; S.tab = 'all';
+      S.creating = true;
       return go('leagues');
     case 'intro-done':
       S.introSeen = true; window.scrollTo(0, 0); return render();
@@ -1262,7 +1282,7 @@ app.addEventListener('click', (e) => {
     }
     case 'leave':
       if (!confirm('Leave this league? You can rejoin with the invite link.')) return;
-      return act(async () => { await S.store.leaveLeague(id, S.user.uid); S.tab = 'all'; await refresh(); });
+      return act(async () => { await S.store.leaveLeague(id, S.user.uid); S.tab = null; await refresh(); });
     case 'copy-invite':
       return act(async () => {
         await navigator.clipboard.writeText(inviteLink(id, S.leagues.find((l) => l.id === id)?.name));
