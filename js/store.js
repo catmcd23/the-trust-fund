@@ -7,7 +7,10 @@
 import { firebaseConfig } from './firebase-config.js';
 import { PLAYERS } from './data.js';
 
-export const DEMO = !firebaseConfig.apiKey || firebaseConfig.apiKey.startsWith('YOUR_');
+// Demo mode: no Firebase config yet, or ?demo on a local copy (http://localhost:8000/?demo).
+const LOCAL = ['localhost', '127.0.0.1'].includes(globalThis.location?.hostname);
+export const DEMO = !firebaseConfig.apiKey || firebaseConfig.apiKey.startsWith('YOUR_') ||
+  (LOCAL && new URLSearchParams(globalThis.location?.search).has('demo'));
 
 let instance;
 export async function getStore() {
@@ -40,7 +43,16 @@ async function firebaseStore() {
       return A.onAuthStateChanged(auth, (u) => cb(u ? { uid: u.uid, name: u.displayName || '' } : null));
     },
     async signIn() {
-      await A.signInWithPopup(auth, new A.GoogleAuthProvider());
+      const provider = new A.GoogleAuthProvider();
+      try {
+        await A.signInWithPopup(auth, provider);
+      } catch (e) {
+        if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+          await A.signInWithRedirect(auth, provider);
+        } else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') {
+          throw e;
+        }
+      }
     },
     signOut: () => A.signOut(auth),
 
@@ -63,24 +75,29 @@ async function firebaseStore() {
       await F.setDoc(d('teams', uid), data, { merge: true });
     },
     updateTeam: (uid, patch) => F.updateDoc(d('teams', uid), { ...patch, updatedAt: F.serverTimestamp() }),
+    // Admin only (teams are private): used to rebuild the leaderboard.
     async listTeams() {
       const q = await F.getDocs(F.collection(db, 'teams'));
       return q.docs.map((x) => ({ uid: x.id, ...x.data() }));
     },
 
+    // All episode results live in one document, so each visit costs one read.
     async getResults() {
-      const [eps, season] = await Promise.all([F.getDocs(F.collection(db, 'episodes')), F.getDoc(d('season', 's5'))]);
-      const episodes = {};
-      eps.forEach((x) => { episodes[x.id] = x.data(); });
-      return { episodes, season: season.exists() ? season.data() : {} };
+      const s = await F.getDoc(d('results', 's5'));
+      const data = s.exists() ? s.data() : {};
+      return { episodes: data.episodes || {}, season: data.season || {} };
     },
-    saveEpisode: (n, data) => F.setDoc(d('episodes', String(n)), data),
-    deleteEpisode: (n) => F.deleteDoc(d('episodes', String(n))),
-    saveSeason: (data) => F.setDoc(d('season', 's5'), data),
+    saveResults: (results) => F.setDoc(d('results', 's5'), results),
+    // The admin rebuilds this after each episode; everyone else reads one document.
+    async getLeaderboard() {
+      const s = await F.getDoc(d('leaderboard', 's5'));
+      return s.exists() ? s.data() : { rows: [] };
+    },
+    saveLeaderboard: (board) => F.setDoc(d('leaderboard', 's5'), board),
 
-    async createLeague(uid, name) {
+    async createLeague(uid, name, myName) {
       const ref = await F.addDoc(F.collection(db, 'leagues'), {
-        name, ownerUid: uid, members: [uid], createdAt: F.serverTimestamp(),
+        name, ownerUid: uid, members: [uid], names: { [uid]: myName }, createdAt: F.serverTimestamp(),
       });
       return ref.id;
     },
@@ -88,8 +105,11 @@ async function firebaseStore() {
       const s = await F.getDoc(d('leagues', id));
       return s.exists() ? { id, ...s.data() } : null;
     },
-    joinLeague: (id, uid) => F.updateDoc(d('leagues', id), { members: F.arrayUnion(uid) }),
-    leaveLeague: (id, uid) => F.updateDoc(d('leagues', id), { members: F.arrayRemove(uid) }),
+    joinLeague: (id, uid, myName) =>
+      F.updateDoc(d('leagues', id), { members: F.arrayUnion(uid), [`names.${uid}`]: myName }),
+    leaveLeague: (id, uid) =>
+      F.updateDoc(d('leagues', id), { members: F.arrayRemove(uid), [`names.${uid}`]: F.deleteField() }),
+    renameInLeague: (id, uid, myName) => F.updateDoc(d('leagues', id), { [`names.${uid}`]: myName }),
     async myLeagues(uid) {
       const q = await F.getDocs(F.query(F.collection(db, 'leagues'), F.where('members', 'array-contains', uid)));
       return q.docs.map((x) => ({ id: x.id, ...x.data() }));
@@ -125,19 +145,28 @@ function demoStore() {
     async listTeams() { return Object.entries(db.teams).map(([uid, t]) => ({ uid, ...t })); },
 
     async getResults() { return { episodes: db.episodes, season: db.season }; },
-    async saveEpisode(n, data) { db.episodes[n] = data; commit(); },
-    async deleteEpisode(n) { delete db.episodes[n]; commit(); },
-    async saveSeason(data) { db.season = data; commit(); },
+    async saveResults(r) { db.episodes = r.episodes; db.season = r.season; commit(); },
+    async getLeaderboard() { return db.leaderboard || { rows: [] }; },
+    async saveLeaderboard(board) { db.leaderboard = board; commit(); },
 
-    async createLeague(uid, name) {
+    async createLeague(uid, name, myName) {
       const id = 'demo-' + Math.random().toString(36).slice(2, 8);
-      db.leagues[id] = { name, ownerUid: uid, members: [uid] };
+      db.leagues[id] = { name, ownerUid: uid, members: [uid], names: { [uid]: myName } };
       commit();
       return id;
     },
     async getLeague(id) { return db.leagues[id] ? { id, ...db.leagues[id] } : null; },
-    async joinLeague(id, uid) { const l = db.leagues[id]; if (l && !l.members.includes(uid)) l.members.push(uid); commit(); },
-    async leaveLeague(id, uid) { const l = db.leagues[id]; if (l) l.members = l.members.filter((m) => m !== uid); commit(); },
+    async joinLeague(id, uid, myName) {
+      const l = db.leagues[id];
+      if (l && !l.members.includes(uid)) { l.members.push(uid); l.names = { ...(l.names || {}), [uid]: myName }; }
+      commit();
+    },
+    async leaveLeague(id, uid) {
+      const l = db.leagues[id];
+      if (l) { l.members = l.members.filter((m) => m !== uid); delete (l.names || {})[uid]; }
+      commit();
+    },
+    async renameInLeague(id, uid, myName) { const l = db.leagues[id]; if (l) l.names = { ...(l.names || {}), [uid]: myName }; commit(); },
     async myLeagues(uid) {
       return Object.entries(db.leagues).filter(([, l]) => l.members.includes(uid)).map(([id, l]) => ({ id, ...l }));
     },
@@ -160,7 +189,12 @@ function seed() {
     user: null,
     profiles: {},
     teams,
-    leagues: { 'demo-groupchat': { name: 'Group Chat League', ownerUid: 'demo-maya', members: Object.keys(teams) } },
+    leagues: {
+      'demo-groupchat': {
+        name: 'Group Chat League', ownerUid: 'demo-maya', members: Object.keys(teams),
+        names: Object.fromEntries(Object.entries(teams).map(([uid, t]) => [uid, t.displayName])),
+      },
+    },
     episodes: {},
     season: {},
   };

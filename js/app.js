@@ -1,13 +1,13 @@
 import { SEASON, TIERS, PLAYERS, WEEKS, FINALE_EPISODE, playerById, tierById } from './data.js';
 import {
-  POINTS, rankTeams, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
+  POINTS, scoreTeam, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
   weekOfEpisode, validatePicks, canSetCaptain, eligibleReplacements, addReplacement,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
 
 const app = document.getElementById('app');
 const S = {
-  store: null, user: null, profile: null, team: null, teams: [], leagues: [], admin: false,
+  store: null, user: null, profile: null, team: null, board: { rows: [] }, leagues: [], admin: false,
   results: { episodes: {}, season: {} },
   draft: null, tab: 'all', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
 };
@@ -32,6 +32,8 @@ const icons = {
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#121019" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
 };
 
+const myName = () => (S.team?.displayName || (S.user?.name || '').split(' ')[0] || 'Player').slice(0, 24);
+
 const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not affiliated with Peacock, NBCUniversal or the show\'s producers.';
 
 // ---- Data ----------------------------------------------------------------
@@ -39,15 +41,15 @@ const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not
 async function refresh() {
   const s = S.store;
   const uid = S.user?.uid;
-  const [profile, team, results, teams, leagues, admin] = await Promise.all([
+  const [profile, team, results, board, leagues, admin] = await Promise.all([
     uid ? s.getProfile(uid) : null,
     uid ? s.getTeam(uid) : null,
     s.getResults(),
-    s.listTeams(),
+    s.getLeaderboard(),
     uid ? s.myLeagues(uid) : [],
     uid ? s.isAdmin(uid) : false,
   ]);
-  Object.assign(S, { profile, team, results, teams, leagues, admin });
+  Object.assign(S, { profile, team, results, board, leagues, admin });
   const id = joinId();
   S.joinLeague = id && uid ? await s.getLeague(id) : null;
 }
@@ -187,8 +189,7 @@ function pickView() {
 function teamView() {
   const t = S.team;
   const n = now();
-  const ranked = rankTeams(S.teams, S.results);
-  const me = ranked.find((x) => x.uid === S.user.uid) || { score: { total: 0, byPlayer: {} }, rank: '—' };
+  const me = { score: scoreTeam(t, S.results), rank: myRow()?.rank ?? '—' };
   const status = castStatus(S.results);
   const ep = nextEpisode(n) ?? FINALE_EPISODE;
   const week = openWeek(n);
@@ -235,16 +236,20 @@ function teamView() {
   const current = new Set(Object.values(roster));
   const formerPts = Object.entries(me.score.byPlayer).filter(([id]) => !current.has(id)).reduce((a, [, v]) => a + v, 0);
 
-  let banner;
+  const banners = [];
   if (!locked) {
-    banner = `<div class="banner row"><span>Teams lock <b>${esc(fmt(SEASON.lockAt))}</b>. You can still change your picks.</span>
-      <a href="#/pick" class="btn outline-gold" style="display:grid;place-items:center;text-decoration:none;flex:none">Edit</a></div>`;
-  } else if (week) {
-    const eps = week.episodes.length > 1 ? `episodes ${week.episodes.join(' & ')}` : `episode ${week.episodes[0]}`;
-    banner = `<div class="banner">Captain for ${eps} locks <b>${esc(fmt(week.airAt))}</b>. ${captain ? `It's ${esc(nameOf(captain))}.` : 'Tap C to pick one: they score double.'}</div>`;
-  } else {
-    banner = '<div class="banner">The season is over. Thanks for playing!</div>';
+    banners.push(`<div class="banner row"><span>Teams lock <b>${esc(fmt(SEASON.lockAt))}</b>. You can still change your picks.</span>
+      <a href="#/pick" class="btn outline-gold" style="display:grid;place-items:center;text-decoration:none;flex:none">Edit</a></div>`);
   }
+  if (week) {
+    const eps = week.episodes.length > 1 ? `episodes ${week.episodes.join(' & ')}` : `episode ${week.episodes[0]}`;
+    banners.push(captain
+      ? `<div class="banner">Your captain for ${eps} is <b>${esc(nameOf(captain))}</b>. You can change it until <b>${esc(fmt(week.airAt))}</b>.</div>`
+      : `<div class="banner" style="border-color:#e8b04b"><b>No captain yet for ${eps}.</b> Tap C on a player before <b>${esc(fmt(week.airAt))}</b>: they score double.</div>`);
+  } else {
+    banners.push('<div class="banner">The season is over. Thanks for playing!</div>');
+  }
+  const banner = banners.join('');
 
   return layout({
     title: 'My team',
@@ -252,7 +257,7 @@ function teamView() {
     body: `
       <div class="stats">
         <div class="card stat"><div class="label">Points</div><div class="value">${me.score.total}</div></div>
-        <div class="card stat"><div class="label">Overall rank</div><div class="value">${lastEp ? '#' + me.rank : '—'}</div></div>
+        <div class="card stat"><div class="label">Overall rank</div><div class="value">${S.board.afterEpisode && me.rank !== '—' ? '#' + me.rank : '—'}</div></div>
         <div class="card stat"><div class="label">Winner pick</div><div class="value small">${esc(nameOf(t.winnerPick))}</div></div>
       </div>
       ${banner}
@@ -264,20 +269,37 @@ function teamView() {
   });
 }
 
+function myRow() {
+  return (S.board.rows || []).find((r) => r.uid === S.user?.uid);
+}
+
+// Re-rank a subset of saved leaderboard rows (a private league) with the same tiebreaker.
+function rerank(rows) {
+  const sorted = [...rows].sort((a, b) =>
+    b.total - a.total || Number(b.correctWinner) - Number(a.correctWinner) || a.name.localeCompare(b.name));
+  let rank = 0;
+  return sorted.map((r, i) => {
+    const p = sorted[i - 1];
+    rank = p && p.total === r.total && p.correctWinner === r.correctWinner ? rank : i + 1;
+    return { ...r, rank };
+  });
+}
+
 function leaderboard(rows, caption) {
-  const lastEp = loggedEpisodes(S.results).at(-1);
-  const wk = lastEp ? weekOfEpisode(lastEp) : null;
+  if (!rows.length) return '<p class="sub">No teams yet.</p>';
+  const ep = S.board.afterEpisode;
+  const wk = ep ? weekOfEpisode(ep) : null;
   const meIdx = rows.findIndex((r) => r.uid === S.user.uid);
   let shown = rows.slice(0, 50);
   if (meIdx >= 50) shown = [...shown, rows[meIdx]];
-  if (!rows.length) return '<p class="sub">No teams yet.</p>';
-  return `<table><caption>${esc(caption)}${wk ? ` · captains shown for week ${wk}` : ''}</caption>
+  return `<table><caption>${esc(caption)}${wk ? ` · after episode ${ep} · captains shown for week ${wk}` : ''}</caption>
     <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col" class="num">Pts</th></tr></thead>
     <tbody>${shown.map((r) => `<tr class="${r.uid === S.user.uid ? 'me' : ''}">
-      <td class="rank">${r.rank}</td>
-      <td><b>${esc(r.uid === S.user.uid ? (r.displayName || 'You') + ' (you)' : r.displayName || 'Player')}</b>
-        ${wk && r.captains?.[wk] ? `<div class="cell-sub">C: ${esc(nameOf(r.captains[wk]))}</div>` : ''}</td>
-      <td class="num">${r.score.total}</td></tr>`).join('')}</tbody></table>`;
+      <td class="rank">${S.board.afterEpisode ? r.rank ?? '—' : '—'}</td>
+      <td><b>${esc(r.name)}${r.uid === S.user.uid ? ' (you)' : ''}</b>
+        ${r.captain ? `<div class="cell-sub">C: ${esc(nameOf(r.captain))}</div>` : ''}</td>
+      <td class="num">${r.total ?? 0}</td></tr>`).join('')}</tbody></table>
+    ${S.board.rows?.length && meIdx === -1 && S.team ? '<p class="sub">You\'ll appear here after the next leaderboard update.</p>' : ''}`;
 }
 
 function joinCard() {
@@ -289,17 +311,21 @@ function joinCard() {
 }
 
 function leaguesView() {
-  const ranked = rankTeams(S.teams, S.results);
   const tabs = [{ id: 'all', name: 'Everyone' }, ...S.leagues];
   if (!tabs.some((x) => x.id === S.tab)) S.tab = 'all';
   const league = S.leagues.find((l) => l.id === S.tab);
+  const started = !!S.board.afterEpisode;
 
   let body;
   if (!league) {
-    body = leaderboard(ranked, plural(ranked.length, 'team'));
+    body = started
+      ? leaderboard(S.board.rows || [], plural(S.board.rows.length, 'team'))
+      : `<div class="card stack"><b>Standings start after the premiere.</b>
+          <span class="sub">Episodes 1 and 2 air ${esc(fmt(SEASON.lockAt))}. Until then, start a league and get your group chat in.</span></div>`;
   } else {
-    const members = new Set(league.members);
-    const rows = rankTeams(S.teams.filter((x) => members.has(x.uid)), S.results);
+    const byUid = Object.fromEntries((S.board.rows || []).map((r) => [r.uid, r]));
+    const rows = rerank(league.members.map((uid) => byUid[uid] ||
+      { uid, name: league.names?.[uid] || 'Player', total: 0, correctWinner: false, captain: null }));
     body = `
       <div class="card stack">
         <div class="row"><h2>${esc(league.name)}</h2><span class="meta">${plural(league.members.length, 'player')}</span></div>
@@ -308,7 +334,7 @@ function leaguesView() {
           <button class="btn" data-action="share" data-id="${esc(league.id)}">Share</button>
         </div>
       </div>
-      ${leaderboard(rows, 'Standings')}
+      ${leaderboard(rows, started ? 'Standings' : 'Members · points start after the premiere')}
       ${league.ownerUid !== S.user.uid ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : ''}`;
   }
 
@@ -375,7 +401,7 @@ app.addEventListener('submit', (e) => {
   const name = new FormData(form).get('name').toString().trim();
   if (!name) return;
   act(async () => {
-    const id = await S.store.createLeague(S.user.uid, name);
+    const id = await S.store.createLeague(S.user.uid, name, myName());
     await refresh();
     S.tab = id;
   });
@@ -421,6 +447,10 @@ app.addEventListener('click', (e) => {
           captains: S.team?.captains || {},
           replacements: S.team?.replacements || [],
         }, !S.team);
+        const newName = d.displayName.trim().slice(0, 24);
+        if (S.team && S.team.displayName !== newName) {
+          await Promise.all(S.leagues.map((l) => S.store.renameInLeague(l.id, S.user.uid, newName)));
+        }
         S.draft = null;
         await refresh();
         go('team');
@@ -454,7 +484,7 @@ app.addEventListener('click', (e) => {
       S.tab = id; return render();
     case 'join':
       return act(async () => {
-        await S.store.joinLeague(id, S.user.uid);
+        await S.store.joinLeague(id, S.user.uid, myName());
         history.replaceState(null, '', location.pathname + '#/leagues');
         await refresh();
         S.tab = id;

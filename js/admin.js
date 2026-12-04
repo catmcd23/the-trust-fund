@@ -3,7 +3,7 @@
 // Access is enforced by firestore.rules (admins/{uid} must exist), not by this page.
 
 import { PLAYERS, WEEKS, FINALE_EPISODE, playerById } from './data.js';
-import { castStatus, loggedEpisodes } from './scoring.js';
+import { castStatus, loggedEpisodes, rankTeams, weekOfEpisode } from './scoring.js';
 import { getStore, DEMO } from './store.js';
 
 const root = document.getElementById('admin');
@@ -69,7 +69,31 @@ function render() {
     ${logged.includes(ep) ? `<button class="btn block" data-action="clear">Clear episode ${ep}</button>` : ''}
     <p class="sub">Logged so far: ${logged.length ? logged.map((n) => 'Ep ' + n).join(', ') : 'none'}.
       Fix mistakes by re-saving an episode: scores recalculate for everyone.</p>
+    <button class="btn block" data-action="rebuild">Rebuild leaderboard</button>
+    <p class="sub">Saving an episode rebuilds the leaderboard automatically. Use this after the premiere locks teams, or if a save was interrupted.</p>
     <a href="./">Back to the game</a>`);
+}
+
+// Score every team and save one leaderboard document that all players read.
+// Only public fields go in: name, points, rank, and the captain for the last aired week.
+async function rebuildLeaderboard() {
+  const teams = await S.store.listTeams();
+  const ranked = rankTeams(teams, S.results);
+  const lastEp = loggedEpisodes(S.results).at(-1) ?? null;
+  const week = lastEp ? weekOfEpisode(lastEp) : null;
+  await S.store.saveLeaderboard({
+    afterEpisode: lastEp,
+    updatedAt: new Date().toISOString(),
+    rows: ranked.map((t) => ({
+      uid: t.uid,
+      name: t.displayName || 'Player',
+      total: t.score.total,
+      rank: t.rank,
+      correctWinner: t.score.correctWinner,
+      captain: week ? t.captains?.[week] || null : null,
+    })),
+  });
+  return ranked.length;
 }
 
 root.addEventListener('change', (e) => {
@@ -87,13 +111,16 @@ root.addEventListener('submit', async (e) => {
   const both = data.shields.filter((id) => data.murdered.includes(id));
   if (both.length && !confirm(`${both.map((id) => playerById[id].name).join(', ')} won a shield but is marked murdered. Save anyway?`)) return;
   try {
-    await S.store.saveEpisode(S.ep, data);
+    const results = await S.store.getResults();
+    results.episodes = { ...results.episodes, [S.ep]: data };
     if (S.ep === FINALE_EPISODE) {
       const finalists = [...f.keys()].filter((k) => k.startsWith('finalist-')).map((k) => k.slice(9));
-      await S.store.saveSeason({ finalists, winner: f.get('winner') || null });
+      results.season = { finalists, winner: f.get('winner') || null };
     }
-    S.results = await S.store.getResults();
-    S.msg = `Saved episode ${S.ep}.`;
+    await S.store.saveResults(results);
+    S.results = results;
+    const n = await rebuildLeaderboard();
+    S.msg = `Saved episode ${S.ep}. Leaderboard updated for ${n} teams.`;
     S.ep = null;
   } catch (err) {
     console.error(err);
@@ -106,9 +133,22 @@ root.addEventListener('click', async (e) => {
   const a = e.target.closest('[data-action]')?.dataset.action;
   if (a === 'signin') await S.store.signIn();
   if (a === 'clear' && confirm(`Clear all results for episode ${S.ep}?`)) {
-    await S.store.deleteEpisode(S.ep);
-    S.results = await S.store.getResults();
+    const results = await S.store.getResults();
+    delete results.episodes[S.ep];
+    if (S.ep === FINALE_EPISODE) results.season = {};
+    await S.store.saveResults(results);
+    S.results = results;
+    await rebuildLeaderboard();
     S.msg = `Cleared episode ${S.ep}.`;
+    render();
+  }
+  if (a === 'rebuild') {
+    try {
+      const n = await rebuildLeaderboard();
+      S.msg = `Leaderboard rebuilt for ${n} teams.`;
+    } catch (err) {
+      S.msg = 'Rebuild failed: ' + (err.message || err);
+    }
     render();
   }
 });
