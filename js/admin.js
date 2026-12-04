@@ -16,7 +16,7 @@ const S = { store: null, user: null, admin: false, results: { episodes: {}, seas
 function shell(body) {
   root.innerHTML = `
     ${DEMO ? '<div class="demo-bar">Demo mode: results are saved in this browser only.</div>' : ''}
-    <header class="top"><div class="brand"><a class="wordmark" href="./">The Trust Fund</a><span class="meta">Admin</span></div>
+    <header class="top"><div class="brand"><a class="wordmark" href="./">the trust fund<span>.</span></a><span class="meta">Admin</span></div>
       <h1>Log results</h1></header>
     <main>${S.msg ? `<p class="error" role="status">${esc(S.msg)}</p>` : ''}${body}</main>`;
 }

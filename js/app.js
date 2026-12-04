@@ -20,7 +20,7 @@ const nameOf = (id) => playerById[id]?.name || '—';
 const fmt = (iso) => new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
 }).format(new Date(iso)) + ' ET';
-const route = () => (location.hash.replace(/^#\/?/, '') || 'team').split('?')[0];
+const route = () => (location.hash.replace(/^#\/?/, '') || (S.user ? 'team' : 'home')).split('?')[0];
 const go = (r) => { if (route() === r) render(); else location.hash = '#/' + r; };
 const joinId = () => new URLSearchParams(location.search).get('join');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -30,7 +30,8 @@ const icons = {
   team: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c2 .8 3.2 2.6 3.5 5.2"/></svg>',
   leagues: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0V4zM7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3"/></svg>',
   rules: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6"/></svg>',
-  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#121019" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
+  home: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V9l8-6 8 6v12"/><path d="M4 9h16M9 21v-6h6v6"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFF5E4" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
 };
 
 const myName = () => (S.team?.displayName || (S.user?.name || '').split(' ')[0] || 'Player').slice(0, 24);
@@ -67,56 +68,134 @@ async function act(fn) {
 
 // ---- Layout --------------------------------------------------------------
 
-function layout({ title, sub = '', meta = SEASON.label, body, nav = true }) {
+function layout({ title, sub = '', meta = SEASON.label, body, nav = true, bare = false }) {
   const r = route();
   const link = (to, label) => `<a href="#/${to}" ${r === to ? 'aria-current="page"' : ''}>${icons[to]}${label}</a>`;
+  const right = S.user ? `<span class="meta">${esc(meta)}</span>` : (r === 'join' ? '' : '<a class="signin-link" href="#/join">Sign in</a>');
   return `
     ${DEMO ? '<div class="demo-bar">Demo mode: everything is saved in this browser only.</div>' : ''}
     <header class="top">
-      <div class="brand"><a class="wordmark" href="#/team">The Trust Fund</a><span class="meta">${esc(meta)}</span></div>
-      <h1>${esc(title)}</h1>
-      ${sub ? `<p class="sub">${sub}</p>` : ''}
+      <div class="brand"><a class="wordmark" href="#/home">the trust fund<span>.</span></a>${right}</div>
+      ${bare ? '' : `<h1>${esc(title)}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}`}
     </header>
     <main>
       ${S.msg ? `<p class="error" role="alert">${esc(S.msg)}</p>` : ''}
       ${body}
     </main>
-    ${nav ? `<nav class="nav" aria-label="Main">${link('team', 'Team')}${link('leagues', 'Leagues')}${link('rules', 'Rules')}</nav>` : ''}`;
+    ${nav && S.user ? `<nav class="nav oak" aria-label="Main">${link('home', 'Home')}${link('team', 'My team')}${link('leagues', 'Round table')}${link('rules', 'Rules')}</nav>` : ''}`;
 }
 
 function render() {
   if (!S.store) return;
   let view;
-  if (!S.user) view = signInView();
+  if (route() === 'home') view = homeView();
+  else if (route() === 'rules' && !S.user) view = rulesView();
+  else if (!S.user) view = signInView();
   else if (!S.profile?.ageConfirmedAt) view = ageView();
   else if (route() === 'rules') view = rulesView();
   else if (!S.team || route() === 'pick') view = isLocked(now()) ? (S.team ? teamView() : lockedView()) : pickView();
   else if (route() === 'leagues') view = leaguesView();
   else view = teamView();
+  app.className = 'shell' + (route() === 'home' ? ' home' : '');
   app.innerHTML = view;
 }
 
 // ---- Views ---------------------------------------------------------------
 
+const candle = (h) => `<svg width="14" height="${h}" viewBox="0 0 18 ${h + 10}" aria-hidden="true"><path d="M9 2c3 4 3 7 0 10-3-3-3-6 0-10z" fill="#FFC94A"/><rect x="5" y="14" width="8" height="${h - 4}" rx="1" fill="#FFF5E4"/></svg>`;
+
+function homeView() {
+  const cta = !S.user
+    ? `<a class="btn primary big block" href="#/join">Take your seat, it's free</a>`
+    : `<a class="btn primary big block" href="#/${S.team ? 'team' : 'pick'}">${S.team ? 'Go to my team' : 'Pick your five'}</a>`;
+  const tierColors = ['background:#4A1A14;color:#FFF5E4', 'background:#C21F3A;color:#FFF5E4', 'background:#FF6B2C', 'background:#0B7A52;color:#FFF5E4', 'background:#FFF5E4'];
+  return layout({
+    bare: true,
+    nav: !!(S.user && S.team),
+    body: `
+      <section class="hero oak">
+        <div class="tapestry"></div>
+        <div class="inner">
+          <div class="row" style="align-items:flex-start"><span class="badge">${esc(SEASON.label)} · ${esc(new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).format(new Date(SEASON.lockAt)))}</span>
+            <span class="candles">${candle(20)}${candle(30)}${candle(20)}</span></div>
+          <h1>Trust no one.<br><em>Except your picks.</em></h1>
+          <p>Fantasy football for the castle. Draft 5 players, captain one each week, outlast your group chat. Free, no money involved.</p>
+          <div class="sample" aria-label="Example league standings">
+            <div class="head"><b>Your round table</b><span>example</span></div>
+            <div class="r"><span><i>1</i>Maya R.</span><b>34</b></div>
+            <div class="r"><span><i>2</i>Dev</span><b>30</b></div>
+            <div class="r you"><span><i>3</i>You</span><b>27</b></div>
+          </div>
+          ${cta}
+          <span class="lock">Seats close ${esc(fmt(SEASON.lockAt))} on premiere night.</span>
+        </div>
+      </section>
+
+      <section class="band crimson">
+        <h2>How the night goes</h2>
+        <div class="steps">
+          <div class="step" style="background:#FFD166"><div class="n" style="color:#9A5B00">01</div><b>Draft 5</b><span>One from each tier, before the premiere.</span></div>
+          <div class="step" style="background:#FFF5E4"><div class="n" style="color:#C21F3A">02</div><b>Light a captain</b><span>One a week. They score double.</span></div>
+          <div class="step" style="background:#A6E8C8"><div class="n" style="color:#0B7A52">03</div><b>Survive the night</b><span>Points for every episode they last and every shield.</span></div>
+          <div class="step" style="background:#D8C4FF"><div class="n" style="color:#4A1A14">04</div><b>Fill the empty chair</b><span>Lose someone? Swap in the same tier, ${MAX_REPLACEMENTS} times a season.</span></div>
+        </div>
+      </section>
+
+      <section class="band gold">
+        <h2>No stacking the A-list.</h2>
+        <p>${PLAYERS.length} players, ${TIERS.length} tiers, one pick from each. Everyone has to trust a wildcard, and fame won't keep anyone safe in this castle.</p>
+        <div class="tierchips">${TIERS.map((t, i) => `<span style="${tierColors[i]}">T${t.id} ${esc(t.name)}</span>`).join('')}</div>
+      </section>
+
+      <section class="band plain">
+        <h2>Whispers at the table</h2>
+        <div class="whispers">
+          <div class="whisper" style="border-top:10px solid #C21F3A"><b>Name the Traitors</b><span>Before the premiere, guess up to ${TRAITOR_GUESSES}. <strong style="color:#C21F3A">+${POINTS.traitorGuess} each</strong> you get right.</span></div>
+          <div class="whisper" style="border-top:10px solid #FFB320"><b>Call the banishment</b><span>Each week, who goes home? <strong style="color:#C21F3A">+${POINTS.banishCall}</strong> if you're right.</span></div>
+        </div>
+      </section>
+
+      <section class="points-card oak">
+        <div class="tapestry" style="height:12px"></div>
+        <div class="inner">
+          <h2>Points</h2>
+          <div class="line"><span>Survive an episode</span><b>+${POINTS.survive}</b></div>
+          <div class="line"><span>Win a shield</span><b>+${POINTS.shield}</b></div>
+          <div class="line"><span>Make the finale</span><b>+${POINTS.finale}</b></div>
+          <div class="line"><span>Win the season</span><b>+${POINTS.win}</b></div>
+          <div class="line"><span>Your captain</span><b style="color:#FFF5E4">×${POINTS.captainMultiplier}</b></div>
+          <div class="line"><span>Each Traitor you name</span><b>+${POINTS.traitorGuess}</b></div>
+          <div class="line"><span>Banishment called</span><b>+${POINTS.banishCall}</b></div>
+          <p>Points never go down. Ties go to whoever called the winner.</p>
+        </div>
+      </section>
+
+      <section class="band emerald">
+        <h2>Gather at the round table.</h2>
+        <p>Start a private league, drop the link in your group chat, and settle it every Thursday. One team counts in every league you join.</p>
+        <a class="btn primary block" href="#/${S.user ? 'leagues' : 'join'}">Start a league</a>
+      </section>
+
+      <footer class="home-footer">
+        <div style="display:flex;gap:16px"><a href="#/rules">Full rules</a><a href="privacy.html">Privacy</a></div>
+        <span>${DISCLAIMER} 18+.</span>
+      </footer>`,
+  });
+}
+
 function signInView() {
   return layout({
-    title: 'Fantasy football for the castle',
-    sub: 'Pick five players, choose a captain each week, and beat your group chat. Free, no money involved.',
+    title: 'Take your seat',
+    sub: 'Sign in to draft your five. Free, no money involved.',
     nav: false,
     body: `
       <div class="card stack">
-        <div class="row"><span>Survive an episode</span><b>+${POINTS.survive}</b></div>
-        <div class="row"><span>Win a shield</span><b>+${POINTS.shield}</b></div>
-        <div class="row"><span>Make the finale</span><b>+${POINTS.finale}</b></div>
-        <div class="row"><span>Win the season</span><b>+${POINTS.win}</b></div>
-        <div class="row"><span>Your captain</span><b>×${POINTS.captainMultiplier}</b></div>
-        <div class="row"><span>Each Traitor you name</span><b>+${POINTS.traitorGuess}</b></div>
-        <div class="row"><span>Call the weekly banishment</span><b>+${POINTS.banishCall}</b></div>
+        <span>Teams lock when the season premieres, <b>${esc(fmt(SEASON.lockAt))}</b>.</span>
+        <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
+          <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
+        <button class="btn primary big block" data-action="signin" ${S.ageChecked ? '' : 'disabled'}>${DEMO ? 'Try the demo' : 'Sign in with Google'}</button>
       </div>
-      <p class="sub">Teams lock when the season premieres, ${esc(fmt(SEASON.lockAt))}.</p>
-      <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
-        <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
-      <button class="btn primary block" data-action="signin" ${S.ageChecked ? '' : 'disabled'}>${DEMO ? 'Try the demo' : 'Sign in with Google'}</button>
+      <a href="#/home" class="sub">Back to how it works</a>
       <p class="fine">${DISCLAIMER}</p>`,
   });
 }
@@ -137,7 +216,7 @@ function lockedView() {
   return layout({
     title: 'Teams are locked',
     sub: 'Picks closed when the season premiered. You can still follow the leaderboard.',
-    body: `<a class="btn primary block" style="display:grid;place-items:center;text-decoration:none" href="#/leagues">See the leaderboard</a>`,
+    body: `<a class="btn primary block" href="#/leagues">See the leaderboard</a>`,
   });
 }
 
@@ -256,13 +335,13 @@ function teamView() {
   const banners = [];
   if (!locked) {
     banners.push(`<div class="banner row"><span>Teams lock <b>${esc(fmt(SEASON.lockAt))}</b>. You can still change your picks.</span>
-      <a href="#/pick" class="btn outline-gold" style="display:grid;place-items:center;text-decoration:none;flex:none">Edit</a></div>`);
+      <a href="#/pick" class="btn" style="flex:none">Edit</a></div>`);
   }
   if (week) {
     const eps = week.episodes.length > 1 ? `episodes ${week.episodes.join(' & ')}` : `episode ${week.episodes[0]}`;
     banners.push(captain
       ? `<div class="banner">Your captain for ${eps} is <b>${esc(nameOf(captain))}</b>. You can change it until <b>${esc(fmt(week.airAt))}</b>.</div>`
-      : `<div class="banner" style="border-color:#e8b04b"><b>No captain yet for ${eps}.</b> Tap C on a player before <b>${esc(fmt(week.airAt))}</b>: they score double.</div>`);
+      : `<div class="banner warn"><b>No captain yet for ${eps}.</b> Tap C on a player before <b>${esc(fmt(week.airAt))}</b>: they score double.</div>`);
   } else {
     banners.push('<div class="banner">The season is over. Thanks for playing!</div>');
   }
@@ -295,11 +374,14 @@ function teamView() {
     title: 'My team',
     meta: lastEp ? `After episode ${lastEp}` : SEASON.label,
     body: `
-      <div class="stats">
-        <div class="card stat"><div class="label">Points</div><div class="value">${me.score.total}</div></div>
-        <div class="card stat"><div class="label">Overall rank</div><div class="value">${S.board.afterEpisode && me.rank !== '—' ? '#' + me.rank : '—'}</div></div>
-        <div class="card stat"><div class="label">Winner pick</div><div class="value small">${esc(nameOf(t.winnerPick))}</div></div>
-      </div>
+      <section class="hero-card oak">
+        <div class="tapestry" style="height:12px"></div>
+        <div class="inner">
+          <div><div class="label">Your points</div><div class="big">${me.score.total}</div>
+            <div class="note">${me.score.bonus.traitorPoints + me.score.bonus.banishPoints ? `incl. ${me.score.bonus.traitorPoints + me.score.bonus.banishPoints} from bonus calls` : 'Winner pick: ' + esc(nameOf(t.winnerPick))}</div></div>
+          <div style="text-align:right"><div class="label">Rank</div><div class="mid">${S.board.afterEpisode && me.rank !== '—' ? '#' + me.rank : '—'}</div></div>
+        </div>
+      </section>
       ${banner}
       ${S.joinLeague ? joinCard() : ''}
       ${callCard}
