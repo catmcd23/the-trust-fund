@@ -543,8 +543,9 @@ function leaguesView() {
 function createForm(featured) {
   return `<form class="card stack ${featured ? 'gold' : ''}" data-action="create-league">
     ${featured ? '<h2>Name your league</h2><span class="sub">Then copy the invite link into your group chat.</span>' : ''}
-    <label class="field" for="lname">${featured ? 'League name' : 'Start a private league'}
-      <input id="lname" name="name" type="text" maxlength="40" placeholder="Group Chat League" required ${featured ? 'autofocus' : ''}></label>
+    ${featured ? '' : '<h2>Start a private league</h2><span class="sub">Name it, then send the invite link to your friends.</span>'}
+    <label class="field" for="lname">League name
+      <input id="lname" name="name" type="text" maxlength="40" placeholder="e.g. Castle Crew" required ${featured ? 'autofocus' : ''}></label>
     <button class="btn ${featured ? 'primary' : 'outline-gold'} block" type="submit">Create league</button>
   </form>`;
 }
