@@ -29,9 +29,13 @@ test('survival and shields', () => {
 });
 
 test('captain doubles the whole week, including both premiere episodes', () => {
+  // Picked for week 1 only: doubles episodes 1 and 2, then carries over into week 2 (episode 3).
   const s = scoreTeam(team({ captains: { 1: 'kristin-chenoweth' } }), results);
-  assert.equal(s.byPlayer['kristin-chenoweth'], 2 + 2 + 1);
-  assert.equal(s.total, 16 + 2);
+  assert.equal(s.byPlayer['kristin-chenoweth'], 2 + 2 + 2);
+  assert.equal(s.total, 16 + 3);
+  // A different pick in week 2 stops the carry-over.
+  const t = scoreTeam(team({ captains: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio' } }), results);
+  assert.equal(t.byPlayer['kristin-chenoweth'], 2 + 2 + 1);
 });
 
 test('banished captain earns nothing that episode, and nothing is subtracted', () => {
@@ -177,4 +181,27 @@ test('cast scores: in the castle first, then most recently out', async () => {
   assert.equal(list[0].pts, 6);
   const outs = list.filter((p) => p.outEp !== null).map((p) => p.id);
   assert.deepEqual(outs, ['cody-simpson', 'jag-bains']);
+});
+
+test('captain carries over from the last week you picked one', async () => {
+  const { captainFor, captainCarried, scoreTeam } = await import('../js/scoring.js');
+  const team = {
+    picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'jag-bains' },
+    captains: { 1: 'taylor-hale' },
+  };
+  const ep = (o = {}) => ({ murdered: [], banished: [], left: [], shields: [], ...o });
+  const results = { episodes: { 1: ep(), 2: ep(), 3: ep() } };
+  assert.equal(captainFor(team, 2, results), 'taylor-hale');
+  assert.equal(captainCarried(team, 2), true);
+  assert.equal(captainCarried(team, 1), false);
+  // Taylor doubled in episodes 1-3 (week 1 and the carried week 2): 3 x 2 = 6.
+  assert.equal(scoreTeam(team, results).byPlayer['taylor-hale'], 6);
+  // A new pick replaces the carry-over.
+  assert.equal(captainFor({ ...team, captains: { 1: 'taylor-hale', 3: 'jag-bains' } }, 4, results), 'jag-bains');
+  // Banished in episode 2: no carry-over into week 3.
+  const out = { episodes: { 1: ep(), 2: ep({ banished: ['taylor-hale'] }), 3: ep() } };
+  assert.equal(captainFor(team, 3, out), null);
+  // Replaced on the team: no carry-over either.
+  const swapped = { ...team, replacements: [{ tier: 4, playerId: 'q-burdette', fromEpisode: 3 }] };
+  assert.equal(captainFor(swapped, 2, results), null);
 });

@@ -59,6 +59,27 @@ export function rosterAt(team, ep) {
   return roster;
 }
 
+// The captain for a week: the one picked that week, otherwise the most recent earlier pick
+// carries over, as long as that player is still on the team and in the game when the week starts.
+export function captainFor(team, week, results, status = castStatus(results)) {
+  const caps = team?.captains || {};
+  const wk = Number(week);
+  if (caps[wk] || caps[String(wk)]) return caps[wk] || caps[String(wk)];
+  const w = WEEKS.find((x) => x.week === wk);
+  if (!w) return null;
+  for (let prev = wk - 1; prev >= 1; prev--) {
+    const id = caps[prev] || caps[String(prev)];
+    if (!id) continue;
+    const ep = w.episodes[0];
+    if (!Object.values(rosterAt(team, ep)).includes(id) || isOutBefore(status, id, ep)) return null;
+    return id;
+  }
+  return null;
+}
+
+// True when this week's captain was kept from an earlier week rather than picked this week.
+export const captainCarried = (team, week) => !(team?.captains?.[week] || team?.captains?.[String(week)]);
+
 export function scoreTeam(team, results) {
   const status = castStatus(results);
   const season = results?.season || {};
@@ -68,7 +89,7 @@ export function scoreTeam(team, results) {
 
   for (const n of loggedEpisodes(results)) {
     const r = results.episodes[n];
-    const captain = team.captains?.[weekOfEpisode(n)];
+    const captain = captainFor(team, weekOfEpisode(n), results, status);
     let epTotal = 0;
     for (const id of Object.values(rosterAt(team, n))) {
       if (!status[id] || isOutBefore(status, id, n)) continue;
@@ -253,7 +274,8 @@ export function buildLeaderboard(teams, results, nowIso = new Date().toISOString
       alive: stillStanding(t, results),
       called: !!(week && weekBanished.has(t.banishCalls?.[week])),
       correctWinner: t.score.correctWinner,
-      captain: week ? t.captains?.[week] || null : null,
+      captain: week ? captainFor(t, week, results) : null,
+      ...(t.hidden ? { hidden: true } : {}),
     })),
   };
 }
@@ -285,7 +307,7 @@ export function buildPublicTeams(teams, results, board, nowIso = new Date().toIS
         replaced: (t.replacements || []).find((r) => String(r.tier) === String(tier) && r.playerId === id)
           ? { from: (t.replacements || []).filter((r) => String(r.tier) === String(tier)).slice(-1)[0].fromEpisode } : null,
       })),
-      captains: onlyAired(t.captains),
+      captains: Object.fromEntries([...aired].map((w) => [w, captainFor(t, w, results, status)]).filter(([, id]) => id)),
       banishCalls: onlyAired(t.banishCalls),
       traitorGuesses: (results?.traitors || []).length ? (t.traitorGuesses || []) : [],
       bonus: score.bonus,

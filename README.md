@@ -7,7 +7,7 @@ An unofficial fan project, not affiliated with Peacock, NBCUniversal or the show
 ## How it plays
 
 1. Before the premiere (Thu, Jan 14, 2027, 9 p.m. ET), pick 5 players, one from each of 5 tiers, plus a "who wins" call for the tiebreaker.
-2. Pick a captain each week. The captain scores double.
+2. Pick a captain each week. The captain scores double. If you skip a week, last week's captain carries over (unless they're out).
 3. If a player is murdered, banished or leaves, pick a replacement from the same tier. They score from the next episode. **3 replacements per season**; after that the chair stays empty.
 4. Bonus calls: before the premiere, name up to 3 Traitors (+3 each one right). Each week, call who gets banished at the round table (+2 if right).
 

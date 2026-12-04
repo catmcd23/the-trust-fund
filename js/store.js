@@ -80,6 +80,12 @@ async function firebaseStore() {
       const q = await F.getDocs(F.collection(db, 'teams'));
       return q.docs.map((x) => ({ uid: x.id, ...x.data() }));
     },
+    // Admin: every league (for counts), and renaming or hiding a team.
+    async listLeagues() {
+      const q = await F.getDocs(F.collection(db, 'leagues'));
+      return q.docs.map((x) => ({ id: x.id, ...x.data() }));
+    },
+    moderateTeam: (uid, changes) => F.updateDoc(d('teams', uid), changes),
 
     // All episode results live in one document, so each visit costs one read.
     async getResults() {
@@ -191,6 +197,8 @@ function demoStore() {
     async saveTeam(uid, team) { db.teams[uid] = { ...(db.teams[uid] || {}), ...team }; commit(); },
     async updateTeam(uid, patch) { db.teams[uid] = { ...db.teams[uid], ...patch }; commit(); },
     async listTeams() { return Object.entries(db.teams).map(([uid, t]) => ({ uid, ...t })); },
+    async listLeagues() { return Object.entries(db.leagues).map(([id, l]) => ({ id, ...l })); },
+    async moderateTeam(uid, changes) { Object.assign(db.teams[uid], changes); commit(); },
 
     async getResults() { return { episodes: db.episodes, season: db.season, traitors: db.traitors || [] }; },
     async saveResults(r) { db.episodes = r.episodes; db.season = r.season; db.traitors = r.traitors || []; commit(); },

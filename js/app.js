@@ -2,7 +2,7 @@ import { SEASON, TIERS, PLAYERS, WEEKS, FINALE_EPISODE, playerById, tierById } f
 import {
   POINTS, scoreTeam, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
   weekOfEpisode, validatePicks, canSetCaptain, eligibleReplacements, addReplacement,
-  canCallBanishment, replacementsLeft, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
+  canCallBanishment, replacementsLeft, captainFor, captainCarried, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
 import {
@@ -662,7 +662,8 @@ function draftTeamView(l) {
   const ep = nextEpisode(n) ?? FINALE_EPISODE;
   const week = openWeek(n);
   const roster = draftRosterAt(l, uid, ep);
-  const captain = week ? team.captains?.[week.week] : null;
+  const captain = week ? captainFor(team, week.week, S.results, status) : null;
+  const carried = !!captain && captainCarried(team, week.week);
   const row = (S.leagueBoards[l.id]?.rows || []).find((r) => r.uid === uid);
   const cards = TIERS.map((tier) => {
     const id = roster[tier.id];
@@ -696,7 +697,7 @@ function draftTeamView(l) {
           <div style="text-align:right"><div class="label">In ${esc(l.name)}</div><div class="mid">${row?.rank ? ordinal(row.rank) : '—'}</div></div>
         </div></section>
       ${week ? `<section class="countdown">${countdownBox(week.airAt, `${week.episodes.length > 1 ? 'Episodes ' + week.episodes.join(' & ') : 'Episode ' + week.episodes[0]} locks in`)}
-        <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b></div></section>` : ''}
+        <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b>${carried ? ' <span style="opacity:.75">(kept from last week)</span>' : ''}</div></section>` : ''}
       ${banishCallCard(S.team, week, status, true)}
       <div class="row"><h2>Your draft five</h2><span class="meta">${swapsLeft(l, uid)} of ${MAX_REPLACEMENTS} replacements left</span></div>
       ${cards}
@@ -758,7 +759,8 @@ function teamView() {
   const ep = nextEpisode(n) ?? FINALE_EPISODE;
   const week = openWeek(n);
   const roster = rosterAt(t, ep);
-  const captain = week ? t.captains?.[week.week] : null;
+  const captain = week ? captainFor(t, week.week, S.results, status) : null;
+  const carried = !!captain && captainCarried(t, week.week);
   const lastEp = loggedEpisodes(S.results).at(-1);
   const lastShields = lastEp ? S.results.episodes[lastEp].shields || [] : [];
   const locked = isLocked(n);
@@ -814,7 +816,7 @@ function teamView() {
     banners.push(`<section class="countdown" data-deadline="${week.airAt}">
       <div style="font-size:13px;font-weight:700">${eps[0].toUpperCase() + eps.slice(1)} locks in</div>
       <div class="cd"><div><b data-d>${d}</b><span>days</span></div><div><b data-h>${String(h).padStart(2, '0')}</b><span>hours</span></div><div><b data-m>${String(m).padStart(2, '0')}</b><span>min</span></div></div>
-      <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b> · Banishment call: <b>${call ? esc(nameOf(call)) : 'not made yet'}</b></div>
+      <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b>${carried ? ' <span style="opacity:.75">(kept from last week)</span>' : ''} · Banishment call: <b>${call ? esc(nameOf(call)) : 'not made yet'}</b></div>
     </section>`);
   } else {
     banners.push('<div class="banner">The season is over. Thanks for playing!</div>');
@@ -1001,7 +1003,9 @@ function welcomeView() {
 }
 
 function everyoneView() {
-  const rows = S.board.rows || [];
+  // Teams the admin has hidden stay in their own leagues but not on the public board.
+  const all = S.board.rows || [];
+  const rows = all.some((r) => r.hidden) ? rerank(all.filter((r) => !r.hidden)) : all;
   const started = !!S.board.afterEpisode;
   return layout({
     title: 'Everyone',
@@ -1119,7 +1123,7 @@ function rulesView() {
         <p>The Trust Fund is a free fan fantasy game for The Traitors Season 5 on Peacock.</p>
         <ol>
           <li>Before the premiere (${esc(fmt(SEASON.lockAt))}), pick 5 players: one from each tier, from headliners to wildcards.</li>
-          <li>Each week, pick a captain. Your captain scores double for that week's episodes.</li>
+          <li>Each week, pick a captain. Your captain scores double for that week's episodes. Forget to pick one and last week's captain stays on, as long as they're still in the game.</li>
           <li>If one of your players is murdered, banished or leaves, pick a replacement from the same tier. They score from the next episode. You get ${MAX_REPLACEMENTS} replacements for the whole season; after that, a lost player's chair stays empty.</li>
           <li>Bonus calls: before the premiere, name up to ${TRAITOR_GUESSES} players you think are Traitors (+${POINTS.traitorGuess} each one you get right). Each week, call who gets banished at the round table (+${POINTS.banishCall} if you're right).</li>
         </ol>

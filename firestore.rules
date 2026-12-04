@@ -58,12 +58,15 @@ service cloud.firestore {
         && request.resource.data.picks.size() == 5
         && validName(request.resource.data.displayName)
         && limitsOk();
-      allow update: if isSelf(uid)
+      allow update: if (isSelf(uid)
         && validName(request.resource.data.displayName)
         && limitsOk()
         && captainChanges().hasOnly([openWeek()])
         && banishCallChanges().hasOnly([openWeek()])
-        && (beforeLock() || !changedKeys().hasAny(['picks', 'winnerPick', 'traitorGuesses', 'displayName', 'createdAt']));
+        && !changedKeys().hasAny(['hidden'])
+        && (beforeLock() || !changedKeys().hasAny(['picks', 'winnerPick', 'traitorGuesses', 'displayName', 'createdAt'])))
+        // The admin can rename a team or hide it from the public leaderboard, nothing else.
+        || (isAdmin() && changedKeys().hasOnly(['displayName', 'hidden']) && validName(request.resource.data.displayName));
       allow delete: if false;
     }
 
