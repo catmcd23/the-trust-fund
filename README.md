@@ -44,7 +44,7 @@ Open http://localhost:8000/?demo. Useful in demo mode:
 |---|---|
 | `index.html`, `js/app.js` | The game: sign-in with 18+ check, pick your team, my team and captain, leagues |
 | `admin.html`, `js/admin.js` | Log each episode's results (murdered, banished, shields, finale) |
-| `privacy.html` | Privacy policy. **Fill in the data-retention placeholder before launch.** Contact: ttf-support@googlegroups.com |
+| `privacy.html` | Privacy policy. Contact: ttf-support@googlegroups.com. Promises deletion of all game data 90 days after the finale (about June 16, 2027). |
 | `js/data.js` | Cast, tiers and episode schedule. Edit this to move players between tiers. |
 | `js/scoring.js` | All game rules and scoring, with no UI. |
 | `js/draft.js` | Draft league rules: snake order, picks, auto-picks, replacements, standings |
