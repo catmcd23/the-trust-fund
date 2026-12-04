@@ -20,11 +20,12 @@ const nameOf = (id) => playerById[id]?.name || '—';
 const fmt = (iso) => new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
 }).format(new Date(iso)) + ' ET';
-const route = () => (location.hash.replace(/^#\/?/, '') || (S.user ? 'team' : 'home')).split('?')[0];
+const route = () => (location.hash.replace(/^#\/?/, '') || (S.user ? (joinId() ? 'leagues' : 'team') : 'home')).split('?')[0];
 const go = (r) => { if (route() === r) render(); else location.hash = '#/' + r; };
 const joinId = () => new URLSearchParams(location.search).get('join');
+const joinName = () => (new URLSearchParams(location.search).get('n') || '').slice(0, 40);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const inviteLink = (id) => `${location.origin}${location.pathname}?join=${encodeURIComponent(id)}`;
+const inviteLink = (id, name) => `${location.origin}${location.pathname}?join=${encodeURIComponent(id)}${name ? `&n=${encodeURIComponent(name)}` : ''}`;
 
 const icons = {
   team: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c2 .8 3.2 2.6 3.5 5.2"/></svg>',
@@ -114,13 +115,18 @@ const tierColors = ['background:#4A1A14;color:#FFF5E4', 'background:#C21F3A;colo
 const candle = (h) => `<svg width="14" height="${h}" viewBox="0 0 18 ${h + 10}" aria-hidden="true"><path d="M9 2c3 4 3 7 0 10-3-3-3-6 0-10z" fill="#FFC94A"/><rect x="5" y="14" width="8" height="${h - 4}" rx="1" fill="#FFF5E4"/></svg>`;
 
 function homeView() {
+  const invited = joinId() && !S.user;
   const cta = !S.user
-    ? `<a class="btn primary big block" href="#/join">Take your seat, it's free</a>`
+    ? `<a class="btn primary big block" href="#/join">${invited ? 'Join the league' : "Take your seat, it's free"}</a>`
     : `<a class="btn primary big block" href="#/${S.team ? 'team' : 'pick'}">${S.team ? 'Go to my team' : 'Pick your five'}</a>`;
   return layout({
     bare: true,
     nav: !!(S.user && S.team),
     body: `
+      ${invited ? `<div class="card gold stack" style="margin-bottom:16px">
+        <h2>You're invited to ${joinName() ? `“${esc(joinName())}”` : 'a private league'}</h2>
+        <span class="sub">Tap <b>Join the league</b>: sign in, pick your five, then tap Join. It takes about two minutes.</span>
+      </div>` : ''}
       <section class="hero oak">
         <div class="tapestry"></div>
         <div class="inner">
@@ -499,6 +505,7 @@ function welcomeView() {
 }
 
 function leaguesView() {
+  if (S.joinLeague?.members?.includes(S.user.uid) && !S.tabChosen) S.tab = S.joinLeague.id;
   const tabs = [{ id: 'all', name: 'Everyone' }, ...S.leagues];
   if (!tabs.some((x) => x.id === S.tab)) S.tab = 'all';
   const league = S.leagues.find((l) => l.id === S.tab);
@@ -717,7 +724,7 @@ app.addEventListener('click', (e) => {
       });
     }
     case 'tab':
-      S.tab = id; return render();
+      S.tab = id; S.tabChosen = true; return render();
     case 'join':
       return act(async () => {
         await S.store.joinLeague(id, S.user.uid, myName());
@@ -730,13 +737,13 @@ app.addEventListener('click', (e) => {
       return act(async () => { await S.store.leaveLeague(id, S.user.uid); S.tab = 'all'; await refresh(); });
     case 'copy-invite':
       return act(async () => {
-        await navigator.clipboard.writeText(inviteLink(id));
+        await navigator.clipboard.writeText(inviteLink(id, S.leagues.find((l) => l.id === id)?.name));
         el.textContent = 'Copied!';
         setTimeout(render, 1500);
       });
     case 'share': {
       const league = S.leagues.find((l) => l.id === id);
-      const data = { title: 'The Trust Fund', text: league ? `Join my league "${league.name}" on The Trust Fund, a free fan fantasy game for The Traitors.` : 'Join my league on The Trust Fund, a free fan fantasy game for The Traitors.', url: inviteLink(id) };
+      const data = { title: 'The Trust Fund', text: league ? `Join my league "${league.name}" on The Trust Fund, a free fan fantasy game for The Traitors.` : 'Join my league on The Trust Fund, a free fan fantasy game for The Traitors.', url: inviteLink(id, league?.name) };
       if (navigator.share) return navigator.share(data).catch(() => {});
       return act(() => navigator.clipboard.writeText(data.url));
     }
