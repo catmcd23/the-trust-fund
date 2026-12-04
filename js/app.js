@@ -736,7 +736,7 @@ app.addEventListener('click', (e) => {
       });
     case 'share': {
       const league = S.leagues.find((l) => l.id === id);
-      const data = { title: 'The Trust Fund', text: `Join ${league?.name || 'my league'} on The Trust Fund`, url: inviteLink(id) };
+      const data = { title: 'The Trust Fund', text: league ? `Join my league "${league.name}" on The Trust Fund, a free fan fantasy game for The Traitors.` : 'Join my league on The Trust Fund, a free fan fantasy game for The Traitors.', url: inviteLink(id) };
       if (navigator.share) return navigator.share(data).catch(() => {});
       return act(() => navigator.clipboard.writeText(data.url));
     }
