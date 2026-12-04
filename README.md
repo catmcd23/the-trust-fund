@@ -1,6 +1,6 @@
 # The Trust Fund
 
-A free fantasy game for Season 5 of a reality competition on Peacock. Fans pick five players, choose a captain each week, earn points as the season unfolds, and compete with friends in private leagues. No money involved.
+A free, unofficial fan fantasy game for The Traitors Season 5 on Peacock. Fans pick five players, choose a captain each week, earn points as the season unfolds, and compete with friends in private leagues. No money involved.
 
 An unofficial fan project, not affiliated with Peacock, NBCUniversal or the show's producers. Names only: no show images or logos.
 

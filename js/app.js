@@ -36,7 +36,7 @@ const icons = {
 
 const myName = () => (S.team?.displayName || (S.user?.name || '').split(' ')[0] || 'Player').slice(0, 24);
 
-const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not affiliated with Peacock, NBCUniversal or the show\'s producers.';
+const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not affiliated with or endorsed by Peacock, NBCUniversal, Studio Lambert or The Traitors. The Traitors is a trademark of its owners.';
 
 // ---- Data ----------------------------------------------------------------
 
@@ -119,7 +119,7 @@ function homeView() {
           <div class="row" style="align-items:flex-start"><span class="badge">${esc(SEASON.label)} · ${esc(new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).format(new Date(SEASON.lockAt)))}</span>
             <span class="candles">${candle(20)}${candle(30)}${candle(20)}</span></div>
           <h1>Trust no one.<br><em>Except your picks.</em></h1>
-          <p>Fantasy football for the castle. Draft 5 players, captain one each week, outlast your group chat. Free, no money involved.</p>
+          <p>A free fan fantasy game for <b>The Traitors</b> Season 5 on Peacock. Draft 5 players, captain one each week, outlast your group chat. No money involved.</p>
           <div class="sample" aria-label="Example league standings">
             <div class="head"><b>Your round table</b><span>example</span></div>
             <div class="r"><span><i>1</i>Maya R.</span><b>34</b></div>
@@ -484,6 +484,7 @@ function rulesView() {
     title: 'How it works',
     body: `
       <div class="prose">
+        <p>The Trust Fund is a free fan fantasy game for The Traitors Season 5 on Peacock.</p>
         <ol>
           <li>Before the premiere (${esc(fmt(SEASON.lockAt))}), pick 5 players: one from each tier, from headliners to wildcards.</li>
           <li>Each week, pick a captain. Your captain scores double for that week's episodes.</li>
