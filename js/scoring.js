@@ -1,0 +1,167 @@
+// Pure game logic: no DOM, no Firebase. Covered by tests/scoring.test.js.
+//
+// results = {
+//   episodes: { [n]: { murdered: [id], banished: [id], shields: [id] } },
+//   season:   { finalists: [id], winner: id | null },
+// }
+// team = {
+//   picks: { 1: id, 2: id, 3: id, 4: id, 5: id },   // tier -> player
+//   winnerPick: id,
+//   captains: { [week]: id },
+//   replacements: [{ tier, playerId, fromEpisode }],
+// }
+
+import { PLAYERS, WEEKS, FINALE_EPISODE, SEASON } from './data.js';
+
+export const POINTS = { survive: 1, shield: 3, finale: 5, win: 10, captainMultiplier: 2 };
+
+export function weekOfEpisode(ep) {
+  const w = WEEKS.find((w) => w.episodes.includes(ep));
+  return w ? w.week : null;
+}
+
+export function loggedEpisodes(results) {
+  return Object.keys(results?.episodes || {}).map(Number).sort((a, b) => a - b);
+}
+
+// Who is out, and when. Optionally only counting episodes up to `uptoEp`.
+export function castStatus(results, uptoEp = Infinity) {
+  const status = {};
+  for (const p of PLAYERS) status[p.id] = { outEp: null, how: null };
+  for (const n of loggedEpisodes(results)) {
+    if (n > uptoEp) break;
+    const r = results.episodes[n];
+    for (const how of ['murdered', 'banished']) {
+      for (const id of r[how] || []) {
+        if (status[id] && status[id].outEp === null) status[id] = { outEp: n, how };
+      }
+    }
+  }
+  return status;
+}
+
+export function isOutBefore(status, id, ep) {
+  const s = status[id];
+  return !!s && s.outEp !== null && s.outEp < ep;
+}
+
+// The team's five players for a given episode, after replacements.
+export function rosterAt(team, ep) {
+  const roster = { ...(team.picks || {}) };
+  const reps = [...(team.replacements || [])].sort((a, b) => a.fromEpisode - b.fromEpisode);
+  for (const r of reps) if (r.fromEpisode <= ep) roster[r.tier] = r.playerId;
+  return roster;
+}
+
+export function scoreTeam(team, results) {
+  const status = castStatus(results);
+  const season = results?.season || {};
+  const byPlayer = {};
+  const byEpisode = {};
+  let total = 0;
+
+  for (const n of loggedEpisodes(results)) {
+    const r = results.episodes[n];
+    const captain = team.captains?.[weekOfEpisode(n)];
+    let epTotal = 0;
+    for (const id of Object.values(rosterAt(team, n))) {
+      if (!status[id] || isOutBefore(status, id, n)) continue;
+      let pts = 0;
+      if (status[id].outEp !== n) pts += POINTS.survive;
+      if ((r.shields || []).includes(id)) pts += POINTS.shield;
+      if (n === FINALE_EPISODE) {
+        if ((season.finalists || []).includes(id)) pts += POINTS.finale;
+        if (season.winner === id) pts += POINTS.win;
+      }
+      if (captain === id) pts *= POINTS.captainMultiplier;
+      byPlayer[id] = (byPlayer[id] || 0) + pts;
+      epTotal += pts;
+    }
+    byEpisode[n] = epTotal;
+    total += epTotal;
+  }
+
+  return {
+    total,
+    byPlayer,
+    byEpisode,
+    correctWinner: !!season.winner && team.winnerPick === season.winner,
+  };
+}
+
+// Sort by points, then by a correct winner call (the tiebreaker). Ties share a rank.
+export function rankTeams(teams, results) {
+  const scored = teams.map((t) => ({ ...t, score: scoreTeam(t, results) }));
+  scored.sort(
+    (a, b) =>
+      b.score.total - a.score.total ||
+      Number(b.score.correctWinner) - Number(a.score.correctWinner) ||
+      (a.displayName || '').localeCompare(b.displayName || ''),
+  );
+  let rank = 0;
+  scored.forEach((t, i) => {
+    const prev = scored[i - 1];
+    const tied = prev && prev.score.total === t.score.total && prev.score.correctWinner === t.score.correctWinner;
+    rank = tied ? rank : i + 1;
+    t.rank = rank;
+  });
+  return scored;
+}
+
+// ---- Time helpers -------------------------------------------------------
+
+export function isLocked(now = new Date()) {
+  return now >= new Date(SEASON.lockAt);
+}
+
+// The first week that hasn't aired yet: the one whose captain can still be changed.
+export function openWeek(now = new Date()) {
+  return WEEKS.find((w) => new Date(w.airAt) > now) || null;
+}
+
+// The first episode that hasn't aired yet: replacements take effect from here.
+export function nextEpisode(now = new Date()) {
+  const w = openWeek(now);
+  return w ? w.episodes[0] : null;
+}
+
+// ---- Team actions (validation lives here so the UI and tests share it) ---
+
+export function validatePicks(picks) {
+  for (let tier = 1; tier <= 5; tier++) {
+    const p = PLAYERS.find((x) => x.id === picks?.[tier]);
+    if (!p || p.tier !== tier) return `Pick one player from tier ${tier}.`;
+  }
+  return null;
+}
+
+export function canSetCaptain(team, playerId, results, now = new Date()) {
+  const w = openWeek(now);
+  if (!w) return 'The season is over.';
+  const ep = w.episodes[0];
+  if (!Object.values(rosterAt(team, ep)).includes(playerId)) return 'That player is not on your team for this week.';
+  if (isOutBefore(castStatus(results), playerId, ep)) return 'That player is out of the game.';
+  return null;
+}
+
+export function eligibleReplacements(team, tier, results, now = new Date()) {
+  const ep = nextEpisode(now);
+  if (ep === null) return [];
+  const status = castStatus(results);
+  const current = rosterAt(team, ep)[tier];
+  return PLAYERS.filter((p) => p.tier === tier && p.id !== current && !isOutBefore(status, p.id, ep));
+}
+
+export function addReplacement(team, tier, playerId, results, now = new Date()) {
+  const ep = nextEpisode(now);
+  if (ep === null) return { error: 'The season is over.' };
+  const status = castStatus(results);
+  const current = rosterAt(team, ep)[tier];
+  if (!isOutBefore(status, current, ep)) return { error: 'You can only replace a player who is out.' };
+  if (!eligibleReplacements(team, tier, results, now).some((p) => p.id === playerId)) {
+    return { error: 'Pick someone still in the game from the same tier.' };
+  }
+  const replacements = (team.replacements || []).filter((r) => !(r.tier === tier && r.fromEpisode === ep));
+  replacements.push({ tier, playerId, fromEpisode: ep });
+  return { replacements };
+}

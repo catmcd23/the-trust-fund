@@ -1,0 +1,509 @@
+import { SEASON, TIERS, PLAYERS, WEEKS, FINALE_EPISODE, playerById, tierById } from './data.js';
+import {
+  POINTS, rankTeams, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
+  weekOfEpisode, validatePicks, canSetCaptain, eligibleReplacements, addReplacement,
+} from './scoring.js';
+import { getStore, now, DEMO } from './store.js';
+
+const app = document.getElementById('app');
+const S = {
+  store: null, user: null, profile: null, team: null, teams: [], leagues: [], admin: false,
+  results: { episodes: {}, season: {} },
+  draft: null, tab: 'all', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
+};
+
+// ---- Helpers -------------------------------------------------------------
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nameOf = (id) => playerById[id]?.name || '—';
+const fmt = (iso) => new Intl.DateTimeFormat('en-US', {
+  weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
+}).format(new Date(iso)) + ' ET';
+const route = () => (location.hash.replace(/^#\/?/, '') || 'team').split('?')[0];
+const go = (r) => { if (route() === r) render(); else location.hash = '#/' + r; };
+const joinId = () => new URLSearchParams(location.search).get('join');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const inviteLink = (id) => `${location.origin}${location.pathname}?join=${encodeURIComponent(id)}`;
+
+const icons = {
+  team: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c2 .8 3.2 2.6 3.5 5.2"/></svg>',
+  leagues: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0V4zM7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3"/></svg>',
+  rules: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6"/></svg>',
+  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#121019" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
+};
+
+const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not affiliated with Peacock, NBCUniversal or the show\'s producers.';
+
+// ---- Data ----------------------------------------------------------------
+
+async function refresh() {
+  const s = S.store;
+  const uid = S.user?.uid;
+  const [profile, team, results, teams, leagues, admin] = await Promise.all([
+    uid ? s.getProfile(uid) : null,
+    uid ? s.getTeam(uid) : null,
+    s.getResults(),
+    s.listTeams(),
+    uid ? s.myLeagues(uid) : [],
+    uid ? s.isAdmin(uid) : false,
+  ]);
+  Object.assign(S, { profile, team, results, teams, leagues, admin });
+  const id = joinId();
+  S.joinLeague = id && uid ? await s.getLeague(id) : null;
+}
+
+async function act(fn) {
+  if (S.busy) return;
+  S.busy = true; S.msg = '';
+  try { await fn(); } catch (e) { console.error(e); S.msg = e?.message || 'Something went wrong. Try again.'; }
+  S.busy = false;
+  render();
+}
+
+// ---- Layout --------------------------------------------------------------
+
+function layout({ title, sub = '', meta = SEASON.label, body, nav = true }) {
+  const r = route();
+  const link = (to, label) => `<a href="#/${to}" ${r === to ? 'aria-current="page"' : ''}>${icons[to]}${label}</a>`;
+  return `
+    ${DEMO ? '<div class="demo-bar">Demo mode: everything is saved in this browser only.</div>' : ''}
+    <header class="top">
+      <div class="brand"><a class="wordmark" href="#/team">The Trust Fund</a><span class="meta">${esc(meta)}</span></div>
+      <h1>${esc(title)}</h1>
+      ${sub ? `<p class="sub">${sub}</p>` : ''}
+    </header>
+    <main>
+      ${S.msg ? `<p class="error" role="alert">${esc(S.msg)}</p>` : ''}
+      ${body}
+    </main>
+    ${nav ? `<nav class="nav" aria-label="Main">${link('team', 'Team')}${link('leagues', 'Leagues')}${link('rules', 'Rules')}</nav>` : ''}`;
+}
+
+function render() {
+  if (!S.store) return;
+  let view;
+  if (!S.user) view = signInView();
+  else if (!S.profile?.ageConfirmedAt) view = ageView();
+  else if (route() === 'rules') view = rulesView();
+  else if (!S.team || route() === 'pick') view = isLocked(now()) ? (S.team ? teamView() : lockedView()) : pickView();
+  else if (route() === 'leagues') view = leaguesView();
+  else view = teamView();
+  app.innerHTML = view;
+}
+
+// ---- Views ---------------------------------------------------------------
+
+function signInView() {
+  return layout({
+    title: 'Fantasy football for the castle',
+    sub: 'Pick five players, choose a captain each week, and beat your group chat. Free, no money involved.',
+    nav: false,
+    body: `
+      <div class="card stack">
+        <div class="row"><span>Survive an episode</span><b>+${POINTS.survive}</b></div>
+        <div class="row"><span>Win a shield</span><b>+${POINTS.shield}</b></div>
+        <div class="row"><span>Make the finale</span><b>+${POINTS.finale}</b></div>
+        <div class="row"><span>Win the season</span><b>+${POINTS.win}</b></div>
+        <div class="row"><span>Your captain</span><b>×${POINTS.captainMultiplier}</b></div>
+      </div>
+      <p class="sub">Teams lock when the season premieres, ${esc(fmt(SEASON.lockAt))}.</p>
+      <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
+        <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
+      <button class="btn primary block" data-action="signin" ${S.ageChecked ? '' : 'disabled'}>${DEMO ? 'Try the demo' : 'Sign in with Google'}</button>
+      <p class="fine">${DISCLAIMER}</p>`,
+  });
+}
+
+function ageView() {
+  return layout({
+    title: 'One quick check',
+    nav: false,
+    body: `
+      <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
+        <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
+      <button class="btn primary block" data-action="confirm-age" ${S.ageChecked ? '' : 'disabled'}>Continue</button>
+      <button class="btn block" data-action="signout">Sign out</button>`,
+  });
+}
+
+function lockedView() {
+  return layout({
+    title: 'Teams are locked',
+    sub: 'Picks closed when the season premiered. You can still follow the leaderboard.',
+    body: `<a class="btn primary block" style="display:grid;place-items:center;text-decoration:none" href="#/leagues">See the leaderboard</a>`,
+  });
+}
+
+function pickView() {
+  if (!S.draft) {
+    const t = S.team;
+    S.draft = {
+      tier: 1,
+      picks: { ...(t?.picks || {}) },
+      winnerPick: t?.winnerPick || '',
+      displayName: t?.displayName || (S.user.name || '').split(' ')[0] || '',
+    };
+  }
+  const d = S.draft;
+  const tierTabs = TIERS.map((t) => {
+    const picked = d.picks[t.id];
+    const cls = t.id === d.tier ? 'active' : picked ? 'done' : '';
+    return `<button class="tier ${cls}" data-action="tier" data-tier="${t.id}" aria-label="Tier ${t.id}, ${esc(t.name)}${picked ? ', picked ' + esc(nameOf(picked)) : ''}">
+      <b>T${t.id}</b><span>${picked ? esc(nameOf(picked).split(' ')[0]) : 'Open'}</span></button>`;
+  }).join('');
+  const tier = tierById[d.tier];
+  const players = PLAYERS.filter((p) => p.tier === d.tier).map((p) => {
+    const on = d.picks[d.tier] === p.id;
+    return `<button class="player" data-action="pick" data-id="${p.id}" aria-pressed="${on}">
+      <span><span class="name">${esc(p.name)}</span><br><span class="known">${esc(p.knownFor)}</span></span>
+      <span class="dot">${on ? icons.check : ''}</span></button>`;
+  }).join('');
+  const options = [...PLAYERS].sort((a, b) => a.name.localeCompare(b.name))
+    .map((p) => `<option value="${p.id}" ${d.winnerPick === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const count = Object.keys(d.picks).filter((k) => d.picks[k]).length;
+
+  return layout({
+    title: S.team ? 'Edit your five' : 'Pick your five',
+    sub: `One from each tier. Teams lock ${esc(fmt(SEASON.lockAt))}.`,
+    nav: !!S.team,
+    body: `
+      <nav class="tiers" aria-label="Tiers">${tierTabs}</nav>
+      <div class="row"><h2>Tier ${tier.id} · ${esc(tier.name)}</h2><span class="meta">${PLAYERS.filter((p) => p.tier === tier.id).length} players</span></div>
+      <div class="stack">${players}</div>
+      <div class="card stack">
+        <label class="field" for="winner">Tiebreaker: who wins the season?
+          <select id="winner" data-bind="winnerPick"><option value="">Choose any player</option>${options}</select></label>
+        <label class="field" for="dname">Your name on leaderboards
+          <input id="dname" type="text" maxlength="24" autocomplete="nickname" data-bind="displayName" value="${esc(d.displayName)}"></label>
+        <p class="fine" style="text-align:left;margin:0">Friends will see this. A first name or nickname is plenty.</p>
+      </div>
+      <div class="row"><span class="meta">${count} of 5 picked</span>
+        ${S.team ? '<a href="#/team" data-action="cancel-edit">Cancel</a>' : ''}</div>
+      <button class="btn primary block" data-action="save-team">${S.team ? 'Save changes' : 'Lock in my team'}</button>
+      <p class="fine">${DISCLAIMER}</p>`,
+  });
+}
+
+function teamView() {
+  const t = S.team;
+  const n = now();
+  const ranked = rankTeams(S.teams, S.results);
+  const me = ranked.find((x) => x.uid === S.user.uid) || { score: { total: 0, byPlayer: {} }, rank: '—' };
+  const status = castStatus(S.results);
+  const ep = nextEpisode(n) ?? FINALE_EPISODE;
+  const week = openWeek(n);
+  const roster = rosterAt(t, ep);
+  const captain = week ? t.captains?.[week.week] : null;
+  const lastEp = loggedEpisodes(S.results).at(-1);
+  const lastShields = lastEp ? S.results.episodes[lastEp].shields || [] : [];
+  const locked = isLocked(n);
+
+  const cards = TIERS.map((tier) => {
+    const id = roster[tier.id];
+    const st = status[id] || {};
+    const out = isOutBefore(status, id, ep) || (st.outEp !== null && !week);
+    const pill = out
+      ? `<span class="pill out">${st.how === 'murdered' ? 'Murdered' : 'Banished'} · Ep ${st.outEp}</span>`
+      : lastShields.includes(id) ? `<span class="pill shield">Won a shield · Ep ${lastEp}</span>` : '<span class="pill">In the castle</span>';
+    const isCap = captain === id;
+    const capBtn = !out && week
+      ? `<button class="cap" data-action="captain" data-id="${id}" aria-pressed="${isCap}" aria-label="${isCap ? esc(nameOf(id)) + ' is captain' : 'Make ' + esc(nameOf(id)) + ' captain'}">C</button>` : '';
+    let replace = '';
+    if (out && week) {
+      if (S.replacingTier === tier.id) {
+        const opts = eligibleReplacements(t, tier.id, S.results, n).map((p) =>
+          `<button class="player" data-action="replace" data-tier="${tier.id}" data-id="${p.id}"><span><span class="name">${esc(p.name)}</span><br><span class="known">${esc(p.knownFor)}</span></span></button>`).join('');
+        replace = `<div class="stack" style="margin-top:10px">${opts || '<p class="sub">No one is left in this tier.</p>'}
+          <button class="btn block" data-action="replace-cancel">Cancel</button></div>`;
+      } else {
+        replace = `<button class="btn outline-gold block" style="margin-top:10px" data-action="replace-open" data-tier="${tier.id}">Pick a ${esc(tier.name.toLowerCase())} replacement</button>`;
+      }
+    }
+    return `<div class="card ${isCap ? 'gold' : out ? 'dashed' : ''}">
+      <div class="row">
+        <div class="stack" style="gap:3px;min-width:0">
+          <span class="tierlabel">Tier ${tier.id} · ${esc(tier.name)}</span>
+          <b>${esc(nameOf(id))}</b>
+          <span>${pill}</span>
+        </div>
+        <div class="row" style="flex:none">
+          <div class="pts"><b>${me.score.byPlayer[id] || 0}</b><small>pts</small></div>${capBtn}
+        </div>
+      </div>${replace}</div>`;
+  }).join('');
+
+  const current = new Set(Object.values(roster));
+  const formerPts = Object.entries(me.score.byPlayer).filter(([id]) => !current.has(id)).reduce((a, [, v]) => a + v, 0);
+
+  let banner;
+  if (!locked) {
+    banner = `<div class="banner row"><span>Teams lock <b>${esc(fmt(SEASON.lockAt))}</b>. You can still change your picks.</span>
+      <a href="#/pick" class="btn outline-gold" style="display:grid;place-items:center;text-decoration:none;flex:none">Edit</a></div>`;
+  } else if (week) {
+    const eps = week.episodes.length > 1 ? `episodes ${week.episodes.join(' & ')}` : `episode ${week.episodes[0]}`;
+    banner = `<div class="banner">Captain for ${eps} locks <b>${esc(fmt(week.airAt))}</b>. ${captain ? `It's ${esc(nameOf(captain))}.` : 'Tap C to pick one: they score double.'}</div>`;
+  } else {
+    banner = '<div class="banner">The season is over. Thanks for playing!</div>';
+  }
+
+  return layout({
+    title: 'My team',
+    meta: lastEp ? `After episode ${lastEp}` : SEASON.label,
+    body: `
+      <div class="stats">
+        <div class="card stat"><div class="label">Points</div><div class="value">${me.score.total}</div></div>
+        <div class="card stat"><div class="label">Overall rank</div><div class="value">${lastEp ? '#' + me.rank : '—'}</div></div>
+        <div class="card stat"><div class="label">Winner pick</div><div class="value small">${esc(nameOf(t.winnerPick))}</div></div>
+      </div>
+      ${banner}
+      ${S.joinLeague ? joinCard() : ''}
+      <h2>Your five</h2>
+      ${cards}
+      ${formerPts ? `<p class="sub">Plus ${formerPts} pts from players you've replaced.</p>` : ''}
+      <p class="fine" style="text-align:left">Survive an episode +1 · Win a shield +3 · Make the finale +5 · Win +10 · Captain ×2</p>`,
+  });
+}
+
+function leaderboard(rows, caption) {
+  const lastEp = loggedEpisodes(S.results).at(-1);
+  const wk = lastEp ? weekOfEpisode(lastEp) : null;
+  const meIdx = rows.findIndex((r) => r.uid === S.user.uid);
+  let shown = rows.slice(0, 50);
+  if (meIdx >= 50) shown = [...shown, rows[meIdx]];
+  if (!rows.length) return '<p class="sub">No teams yet.</p>';
+  return `<table><caption>${esc(caption)}${wk ? ` · captains shown for week ${wk}` : ''}</caption>
+    <thead><tr><th scope="col">#</th><th scope="col">Player</th><th scope="col" class="num">Pts</th></tr></thead>
+    <tbody>${shown.map((r) => `<tr class="${r.uid === S.user.uid ? 'me' : ''}">
+      <td class="rank">${r.rank}</td>
+      <td><b>${esc(r.uid === S.user.uid ? (r.displayName || 'You') + ' (you)' : r.displayName || 'Player')}</b>
+        ${wk && r.captains?.[wk] ? `<div class="cell-sub">C: ${esc(nameOf(r.captains[wk]))}</div>` : ''}</td>
+      <td class="num">${r.score.total}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function joinCard() {
+  const l = S.joinLeague;
+  if (l.members?.includes(S.user.uid)) return '';
+  return `<div class="card gold stack"><b>You're invited to ${esc(l.name)}</b>
+    <span class="sub">${plural(l.members?.length || 0, 'player')}. Your one team counts in every league you join.</span>
+    <button class="btn primary block" data-action="join" data-id="${esc(l.id)}">Join league</button></div>`;
+}
+
+function leaguesView() {
+  const ranked = rankTeams(S.teams, S.results);
+  const tabs = [{ id: 'all', name: 'Everyone' }, ...S.leagues];
+  if (!tabs.some((x) => x.id === S.tab)) S.tab = 'all';
+  const league = S.leagues.find((l) => l.id === S.tab);
+
+  let body;
+  if (!league) {
+    body = leaderboard(ranked, plural(ranked.length, 'team'));
+  } else {
+    const members = new Set(league.members);
+    const rows = rankTeams(S.teams.filter((x) => members.has(x.uid)), S.results);
+    body = `
+      <div class="card stack">
+        <div class="row"><h2>${esc(league.name)}</h2><span class="meta">${plural(league.members.length, 'player')}</span></div>
+        <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <button class="btn primary" data-action="copy-invite" data-id="${esc(league.id)}">Copy invite link</button>
+          <button class="btn" data-action="share" data-id="${esc(league.id)}">Share</button>
+        </div>
+      </div>
+      ${leaderboard(rows, 'Standings')}
+      ${league.ownerUid !== S.user.uid ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : ''}`;
+  }
+
+  return layout({
+    title: 'Leagues',
+    body: `
+      ${S.joinLeague ? joinCard() : ''}
+      <div class="tabs" role="tablist" aria-label="Leaderboards">
+        ${tabs.map((x) => `<button role="tab" aria-selected="${x.id === S.tab}" data-action="tab" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
+      </div>
+      ${body}
+      <form class="card stack" data-action="create-league">
+        <label class="field" for="lname">Start a private league
+          <input id="lname" name="name" type="text" maxlength="40" placeholder="Group Chat League" required></label>
+        <button class="btn outline-gold block" type="submit">Create league</button>
+      </form>
+      <p class="fine">${DISCLAIMER}</p>`,
+  });
+}
+
+function rulesView() {
+  return layout({
+    title: 'How it works',
+    body: `
+      <div class="prose">
+        <ol>
+          <li>Before the premiere (${esc(fmt(SEASON.lockAt))}), pick 5 players: one from each tier, from headliners to wildcards.</li>
+          <li>Each week, pick a captain. Your captain scores double for that week's episodes.</li>
+          <li>If one of your players is murdered or banished, pick a replacement from the same tier. They score from the next episode.</li>
+        </ol>
+        <h2>Points</h2>
+        <ul>
+          <li>Survive an episode: +${POINTS.survive}</li>
+          <li>Win a shield: +${POINTS.shield}</li>
+          <li>Make the finale: +${POINTS.finale}</li>
+          <li>Win the season: +${POINTS.win}</li>
+        </ul>
+        <p>No negative points. Ties are broken by your "who wins the season" call.</p>
+        <h2>Leagues</h2>
+        <p>Everyone is on the main leaderboard. Start a private league and share the invite link. Your one team counts in every league you join.</p>
+        <h2>The fine print</h2>
+        <p>${DISCLAIMER} <a href="privacy.html">Privacy policy</a>.</p>
+      </div>
+      ${S.admin ? '<a href="admin.html">Admin: log episode results</a>' : ''}
+      ${S.user ? '<button class="btn block" data-action="signout">Sign out</button>' : ''}
+      ${DEMO ? '<button class="btn link" data-action="demo-reset">Reset demo data</button>' : ''}`,
+  });
+}
+
+// ---- Events --------------------------------------------------------------
+
+app.addEventListener('input', (e) => {
+  const key = e.target.dataset.bind;
+  if (!key) return;
+  const val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  if (key === 'ageChecked') { S.ageChecked = val; render(); return; }
+  if (S.draft) S.draft[key] = val;
+});
+
+app.addEventListener('submit', (e) => {
+  const form = e.target.closest('form[data-action="create-league"]');
+  if (!form) return;
+  e.preventDefault();
+  const name = new FormData(form).get('name').toString().trim();
+  if (!name) return;
+  act(async () => {
+    const id = await S.store.createLeague(S.user.uid, name);
+    await refresh();
+    S.tab = id;
+  });
+});
+
+app.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el || el.tagName === 'FORM') return;
+  const { action, id } = el.dataset;
+  const tier = Number(el.dataset.tier);
+  const n = now();
+
+  switch (action) {
+    case 'signin':
+      return act(() => S.store.signIn());
+    case 'signout':
+      S.draft = null;
+      return act(() => S.store.signOut());
+    case 'confirm-age':
+      return act(async () => { await S.store.confirmAge(S.user.uid); await refresh(); });
+    case 'tier':
+      S.draft.tier = tier; return render();
+    case 'pick': {
+      const d = S.draft;
+      d.picks[d.tier] = id;
+      const nextOpen = TIERS.find((t) => !d.picks[t.id]);
+      if (nextOpen) d.tier = nextOpen.id;
+      return render();
+    }
+    case 'cancel-edit':
+      S.draft = null; return;
+    case 'save-team': {
+      const d = S.draft;
+      const err = validatePicks(d.picks) || (!d.winnerPick && 'Make your "who wins" call.') ||
+        (!d.displayName.trim() && 'Add a name for the leaderboards.');
+      if (err) { S.msg = err; return render(); }
+      if (isLocked(n)) { S.msg = 'Teams are locked.'; return render(); }
+      return act(async () => {
+        await S.store.saveTeam(S.user.uid, {
+          displayName: d.displayName.trim().slice(0, 24),
+          picks: d.picks,
+          winnerPick: d.winnerPick,
+          captains: S.team?.captains || {},
+          replacements: S.team?.replacements || [],
+        }, !S.team);
+        S.draft = null;
+        await refresh();
+        go('team');
+      });
+    }
+    case 'captain': {
+      const err = canSetCaptain(S.team, id, S.results, n);
+      if (err) { S.msg = err; return render(); }
+      const week = openWeek(n).week;
+      return act(async () => {
+        const captains = { ...(S.team.captains || {}), [week]: id };
+        await S.store.updateTeam(S.user.uid, { captains });
+        S.team.captains = captains;
+        await refresh();
+      });
+    }
+    case 'replace-open':
+      S.replacingTier = tier; return render();
+    case 'replace-cancel':
+      S.replacingTier = null; return render();
+    case 'replace': {
+      const res = addReplacement(S.team, tier, id, S.results, n);
+      if (res.error) { S.msg = res.error; return render(); }
+      return act(async () => {
+        await S.store.updateTeam(S.user.uid, { replacements: res.replacements });
+        S.replacingTier = null;
+        await refresh();
+      });
+    }
+    case 'tab':
+      S.tab = id; return render();
+    case 'join':
+      return act(async () => {
+        await S.store.joinLeague(id, S.user.uid);
+        history.replaceState(null, '', location.pathname + '#/leagues');
+        await refresh();
+        S.tab = id;
+      });
+    case 'leave':
+      if (!confirm('Leave this league? You can rejoin with the invite link.')) return;
+      return act(async () => { await S.store.leaveLeague(id, S.user.uid); S.tab = 'all'; await refresh(); });
+    case 'copy-invite':
+      return act(async () => {
+        await navigator.clipboard.writeText(inviteLink(id));
+        el.textContent = 'Copied!';
+        setTimeout(render, 1500);
+      });
+    case 'share': {
+      const league = S.leagues.find((l) => l.id === id);
+      const data = { title: 'The Trust Fund', text: `Join ${league?.name || 'my league'} on The Trust Fund`, url: inviteLink(id) };
+      if (navigator.share) return navigator.share(data).catch(() => {});
+      return act(() => navigator.clipboard.writeText(data.url));
+    }
+    case 'demo-reset':
+      return S.store.reset?.();
+  }
+});
+
+window.addEventListener('hashchange', () => { S.msg = ''; if (route() !== 'pick') S.draft = null; render(); });
+
+// ---- Boot ----------------------------------------------------------------
+
+(async () => {
+  try {
+    S.store = await getStore();
+  } catch (e) {
+    console.error(e);
+    app.innerHTML = '<main><p class="error">Couldn\'t load the game. Check your connection and refresh.</p></main>';
+    return;
+  }
+  S.store.onUser(async (u) => {
+    S.user = u;
+    S.draft = null;
+    try {
+      if (u && S.ageChecked) {
+        const p = await S.store.getProfile(u.uid);
+        if (!p?.ageConfirmedAt) await S.store.confirmAge(u.uid);
+      }
+      await refresh();
+    } catch (e) {
+      console.error(e);
+      S.msg = 'Couldn\'t load your data. Refresh to try again.';
+    }
+    render();
+  });
+})();

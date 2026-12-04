@@ -1,0 +1,10 @@
+{
+  "name": "the-trust-fund",
+  "private": true,
+  "type": "module",
+  "description": "A free fantasy game for a reality competition show. No build step: plain HTML, CSS and JS modules.",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "serve": "python3 -m http.server 8000"
+  }
+}
