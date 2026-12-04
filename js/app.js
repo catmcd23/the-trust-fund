@@ -41,12 +41,14 @@ const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not
 async function refresh() {
   const s = S.store;
   const uid = S.user?.uid;
+  // Label each read so a permissions error says which one failed.
+  const step = (label, p) => Promise.resolve(p).catch((e) => { throw new Error(`${label}: ${e?.message || e}`); });
   const [profile, team, results, board, leagues, admin] = await Promise.all([
-    uid ? s.getProfile(uid) : null,
-    uid ? s.getTeam(uid) : null,
-    s.getResults(),
-    s.getLeaderboard(),
-    uid ? s.myLeagues(uid) : [],
+    uid ? step('Reading your profile', s.getProfile(uid)) : null,
+    uid ? step('Reading your team', s.getTeam(uid)) : null,
+    step('Reading results', s.getResults()),
+    step('Reading the leaderboard', s.getLeaderboard()),
+    uid ? step('Reading your leagues', s.myLeagues(uid)) : [],
     uid ? s.isAdmin(uid) : false,
   ]);
   Object.assign(S, { profile, team, results, board, leagues, admin });
@@ -421,7 +423,10 @@ app.addEventListener('click', (e) => {
       S.draft = null;
       return act(() => S.store.signOut());
     case 'confirm-age':
-      return act(async () => { await S.store.confirmAge(S.user.uid); await refresh(); });
+      return act(async () => {
+        await S.store.confirmAge(S.user.uid).catch((e) => { throw new Error('Saving your 18+ confirmation: ' + e.message); });
+        await refresh();
+      });
     case 'tier':
       S.draft.tier = tier; return render();
     case 'pick': {
