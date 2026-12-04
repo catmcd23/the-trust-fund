@@ -697,11 +697,39 @@ function draftTeamView(l) {
         </div></section>
       ${week ? `<section class="countdown">${countdownBox(week.airAt, `${week.episodes.length > 1 ? 'Episodes ' + week.episodes.join(' & ') : 'Episode ' + week.episodes[0]} locks in`)}
         <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b></div></section>` : ''}
-      <div class="banner">Your banishment calls and Traitor guesses from your main team count here too.</div>
+      ${banishCallCard(S.team, week, status, true)}
       <div class="row"><h2>Your draft five</h2><span class="meta">${swapsLeft(l, uid)} of ${MAX_REPLACEMENTS} replacements left</span></div>
       ${cards}
+      ${bonusSummary(S.team, score.bonus)}
+      <span class="sub" style="font-size:12px">Traitor guesses and your winner pick are set on your main team before the premiere and count in every league.</span>
       <a class="btn block" href="#/leagues" data-action="tab-league" data-id="${esc(l.id)}">See ${esc(l.name)} standings</a>`,
   });
+}
+
+// The weekly banishment call. There's one call per week, shared by your main team and every
+// draft league, so the same dropdown appears on each team tab.
+function banishCallCard(t, week, status, shared = false) {
+  if (!week || !t) return '';
+  const call = t.banishCalls?.[week.week] || '';
+  const stillIn = PLAYERS.filter((p) => !isOutBefore(status, p.id, week.episodes[0])).sort((a, b) => a.name.localeCompare(b.name));
+  return `<div class="card stack">
+    <label class="field" for="banish">Call the banishment: who goes home at the round table this week?
+      <select id="banish" data-action="banish-call"><option value="">Make your call</option>
+      ${stillIn.map((p) => `<option value="${p.id}" ${call === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    <span class="sub">+${POINTS.banishCall} if you're right. Locks with your captain, ${esc(fmt(week.airAt))}.${shared ? ' One call a week: it counts for your main team and every league you\'re in.' : ''}</span>
+  </div>`;
+}
+
+function bonusSummary(t, b) {
+  const guesses = t?.traitorGuesses || [];
+  const traitors = S.results.traitors || [];
+  const revealed = traitors.length > 0;
+  return `<div class="card stack">
+    <div class="row"><h2>Bonus calls</h2><b>${b.traitorPoints + b.banishPoints} pts</b></div>
+    <span class="sub">Traitors: ${guesses.length ? guesses.map((id) => esc(nameOf(id)) + (revealed ? (traitors.includes(id) ? ' ✓' : ' ✗') : '')).join(', ') : 'no guesses'}${revealed ? ` · ${b.traitorHits} right` : ' · revealed in the premiere'}</span>
+    <span class="sub">Banishment calls right: ${b.banishHits}</span>
+    ${t?.winnerPick ? `<span class="sub">Winner pick: ${esc(nameOf(t.winnerPick))}</span>` : ''}
+  </div>`;
 }
 
 function teamSwitcher() {
@@ -802,17 +830,7 @@ function teamView() {
   }
 
   // Weekly banishment call.
-  let callCard = '';
-  if (week) {
-    const call = t.banishCalls?.[week.week] || '';
-    const stillIn = PLAYERS.filter((p) => !isOutBefore(status, p.id, week.episodes[0])).sort((a, b) => a.name.localeCompare(b.name));
-    callCard = `<div class="card stack">
-      <label class="field" for="banish">Call the banishment: who goes home at the round table this week?
-        <select id="banish" data-action="banish-call"><option value="">Make your call</option>
-        ${stillIn.map((p) => `<option value="${p.id}" ${call === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-      <span class="sub">+${POINTS.banishCall} if you're right. Locks with your captain, ${esc(fmt(week.airAt))}.</span>
-    </div>`;
-  }
+  const callCard = banishCallCard(t, week, status);
 
   // Bonus calls so far.
   const b = me.score.bonus;
