@@ -115,5 +115,10 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+    // Team snapshots other players can see once teams lock: no upcoming captains or calls.
+    match /publicTeams/{uid} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
   }
 }

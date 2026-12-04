@@ -1,0 +1,15 @@
+{
+  "name": "The Trust Fund",
+  "short_name": "Trust Fund",
+  "description": "A free fan fantasy game for The Traitors Season 5.",
+  "start_url": "./#/team",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FFF5E4",
+  "theme_color": "#4A1A14",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

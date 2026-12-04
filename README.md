@@ -70,6 +70,7 @@ No build step: plain HTML, CSS and JavaScript modules.
 
 | Firestore path | Who reads | Who writes |
 |---|---|---|
+| `publicTeams/{uid}` | Signed-in players | Admin: rebuilt with the leaderboard once teams lock. A team's five, aired captains and calls, bonus results. Never the upcoming week. |
 | `teams/{uid}` | Only that player (and the admin) | That player. Picks lock at the premiere; only the current week's captain can change. |
 | `leagues/{id}` | Signed-in players | Owner creates; anyone can add or remove only themselves |
 | `results/s5` | Everyone | Admin: every episode's results in one document |

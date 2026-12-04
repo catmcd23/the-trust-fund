@@ -209,3 +209,73 @@ td.num { font-family: var(--display); font-weight: 800; font-size: 18px; }
 .prose h2 { margin-top: 20px; font-size: 22px; }
 .prose li { margin: 6px 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---- Standings ---- */
+.track { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.tdot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--ink); background: var(--cream); }
+.tdot.done { background: var(--gold); }
+.tdot.next { background: var(--paper); border-style: dashed; }
+.tcrown svg { display: block; }
+.podium { display: grid; grid-template-columns: 1fr 1.1fr 1fr; gap: 8px; align-items: end; text-align: center; padding: 16px 14px 0; color: #FFF5E4; }
+.pname { font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p1 .pname { font-weight: 800; font-size: 15px; }
+.pod-sub { font-size: 12px; color: var(--on-oak-muted); }
+.pod { margin-top: 6px; border-radius: 12px 12px 0 0; border: 2px solid var(--ink); border-bottom: none; color: var(--ink); font-family: var(--display); font-weight: 800; display: grid; place-items: center; }
+.p1 .pod { height: 104px; background: var(--gold); font-size: 38px; box-shadow: 0 0 24px rgba(255,170,40,.6); }
+.p2 .pod { height: 74px; background: #E4E0DA; font-size: 30px; }
+.p3 .pod { height: 56px; background: #E39A62; font-size: 26px; }
+.honour { display: flex; gap: 10px; align-items: center; padding: 10px 12px; background: var(--paper); border: 2px solid var(--ink); border-radius: 14px; font-size: 14px; }
+.standings { background: var(--paper); border: 2px solid var(--ink); border-radius: 18px; overflow: hidden; box-shadow: 3px 3px 0 var(--ink); }
+.srow { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid #F0E4D2; color: var(--ink); text-decoration: none; }
+a.srow:hover { background: #FFF8EA; color: var(--ink); }
+.srow.head { border-top: none; background: #FFF0CC; font-size: 11px; color: var(--muted); font-weight: 600; padding: 8px 12px; }
+.srow.me { background: #FFE7A8; }
+.srow .rk { width: 18px; color: var(--crimson); font-weight: 800; }
+.srow .nm { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.srow .nm b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow .nm small, .srow .pt small { font-size: 11px; color: var(--muted); }
+.srow .pt { width: 44px; text-align: right; display: flex; flex-direction: column; }
+.srow .pt b { font-family: var(--display); font-weight: 800; font-size: 18px; }
+.srow .pt small { color: var(--emerald); font-weight: 700; }
+.mv { width: 26px; font-size: 12px; font-weight: 800; color: var(--muted); }
+.mv.up { color: var(--emerald); }
+.mv.down { color: var(--crimson); }
+.candlerow { white-space: nowrap; display: inline-flex; align-items: flex-end; gap: 3px; height: 22px; }
+.cdl { display: inline-block; width: 6px; height: 13px; border-radius: 2px; position: relative; box-sizing: border-box; }
+.cdl.on { background: #FFF5E4; border: 1.5px solid var(--ink); }
+.cdl.on::before { content: ""; position: absolute; left: -1px; top: -8px; width: 5px; height: 7px; border-radius: 50% 50% 45% 45% / 60% 60% 40% 40%; background: var(--gold); box-shadow: 0 0 6px var(--gold); }
+.cdl.off { background: #D8C8AE; height: 9px; }
+.oak .cdl.off { background: #8A6B4E; }
+
+/* ---- Castle, friend's team, My team extras ---- */
+.tbadge { flex: none; width: 30px; height: 24px; border-radius: 8px; border: 1.5px solid var(--ink); display: grid; place-items: center; font-size: 10px; font-weight: 800; }
+.card .tbadge { width: 40px; height: 40px; border-radius: 12px; font-size: 13px; }
+.capbadge { font-size: 11px; font-weight: 700; background: var(--gold); border: 1.5px solid var(--ink); border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.srow.gone { opacity: .62; }
+.srow.gone .nm b { text-decoration: line-through; }
+.srow .pill { white-space: nowrap; }
+.castle-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; padding: 14px 12px 6px; color: #FFF5E4; }
+.castle-stats b { display: block; font-family: var(--display); font-weight: 800; font-size: 30px; }
+.castle-stats span { font-size: 12px; color: var(--on-oak-muted); }
+.castle-next { padding: 0 16px 14px; text-align: center; font-size: 13px; color: var(--on-oak-muted); }
+.castle-next b { color: #FFF5E4; }
+.castle-next a { color: var(--gold-light); }
+.record { display: flex; flex-direction: column; }
+.recep { display: flex; gap: 12px; padding-bottom: 14px; position: relative; }
+.recep:not(:last-child)::before { content: ""; position: absolute; left: 16px; top: 36px; bottom: 0; width: 2px; background: var(--ink); }
+.recnum { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--gold); border: 2px solid var(--ink); display: grid; place-items: center; font-family: var(--display); font-weight: 800; }
+.recline { display: flex; gap: 8px; align-items: center; font-size: 14px; padding: 3px 0; }
+.countdown { padding: 14px; background: var(--gold); border: 2.5px solid var(--ink); border-radius: 20px; box-shadow: var(--pop-shadow); }
+.cd { display: flex; gap: 8px; margin: 8px 0 10px; }
+.cd > div { flex: 1; text-align: center; background: var(--cream); border: 2px solid var(--ink); border-radius: 12px; padding: 6px 0; }
+.cd b { display: block; font-family: var(--display); font-weight: 800; font-size: 26px; }
+.cd span { font-size: 11px; }
+.gap { padding: 4px 18px 16px; }
+.gapbar { height: 12px; border-radius: 999px; background: rgba(255,245,228,.18); border: 1.5px solid #FFF5E4; overflow: hidden; margin-top: 5px; }
+.gapbar i { display: block; height: 100%; background: var(--gold); }
+.mv.onoak { color: #F2D9B3; font-size: 14px; }
+.mv.onoak.up { color: #A6E8C8; }
+.mv.onoak.down { color: #FFB3BE; }
+.appicon { flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--oak); border: 2px solid var(--ink); display: grid; place-items: center; color: var(--gold); font-family: var(--display); font-weight: 800; }
+.gloss { padding: 10px 0; border-top: 1px solid #F0E4D2; }
+.gloss div { font-size: 14px; color: #4A3826; margin-top: 2px; }

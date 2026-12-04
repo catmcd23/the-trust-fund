@@ -3,8 +3,8 @@
 // Access is enforced by firestore.rules (admins/{uid} must exist), not by this page.
 
 import { PLAYERS, WEEKS, FINALE_EPISODE, playerById } from './data.js';
-import { castStatus, loggedEpisodes, buildLeaderboard } from './scoring.js';
-import { getStore, DEMO } from './store.js';
+import { castStatus, loggedEpisodes, buildLeaderboard, buildPublicTeams } from './scoring.js';
+import { getStore, DEMO, now } from './store.js';
 
 const root = document.getElementById('admin');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -85,7 +85,9 @@ function render() {
 // Only public fields go in: name, points, rank, and the captain for the last aired week.
 async function rebuildLeaderboard() {
   const teams = await S.store.listTeams();
-  await S.store.saveLeaderboard(buildLeaderboard(teams, S.results));
+  const board = buildLeaderboard(teams, S.results, now().toISOString());
+  await S.store.saveLeaderboard(board);
+  await S.store.savePublicTeams(buildPublicTeams(teams, S.results, board, now().toISOString()));
   return teams.length;
 }
 

@@ -208,22 +208,117 @@ export function addReplacement(team, tier, playerId, results, now = new Date()) 
   return { replacements };
 }
 
+// ---- Leaderboard and public snapshots ------------------------------------
+
+// Results as they stood before a given week aired (for "movement" and "this week").
+export function resultsBeforeWeek(results, week) {
+  const w = WEEKS.find((x) => x.week === week);
+  if (!w) return results;
+  const first = w.episodes[0];
+  const episodes = Object.fromEntries(Object.entries(results?.episodes || {}).filter(([n]) => Number(n) < first));
+  return {
+    episodes,
+    season: first <= FINALE_EPISODE && w.episodes.includes(FINALE_EPISODE) ? {} : (results?.season || {}),
+    traitors: week === 1 ? [] : (results?.traitors || []),
+  };
+}
+
+// How many of a team's current five are still in the game (the candles).
+export function stillStanding(team, results) {
+  const status = castStatus(results);
+  const next = (loggedEpisodes(results).at(-1) ?? 0) + 1;
+  return Object.values(rosterAt(team, next)).filter((id) => status[id] && !isOutBefore(status, id, next)).length;
+}
+
 // The saved leaderboard document. Used by the admin page and the automatic results job,
 // so both score exactly the same way. Only public fields go in.
 export function buildLeaderboard(teams, results, nowIso = new Date().toISOString()) {
   const ranked = rankTeams(teams, results);
   const lastEp = loggedEpisodes(results).at(-1) ?? null;
   const week = lastEp ? weekOfEpisode(lastEp) : null;
+  const before = week ? resultsBeforeWeek(results, week) : null;
+  const prev = before && loggedEpisodes(before).length ? Object.fromEntries(rankTeams(teams, before).map((t) => [t.uid, t])) : {};
+  const weekBanished = new Set(week ? WEEKS.find((w) => w.week === week).episodes.flatMap((e) => results.episodes?.[e]?.banished || []) : []);
   return {
     afterEpisode: lastEp,
+    week,
     updatedAt: nowIso,
     rows: ranked.map((t) => ({
       uid: t.uid,
       name: t.displayName || 'Player',
       total: t.score.total,
       rank: t.rank,
+      prevRank: prev[t.uid]?.rank ?? null,
+      week: t.score.total - (prev[t.uid]?.score.total ?? 0),
+      alive: stillStanding(t, results),
+      called: !!(week && weekBanished.has(t.banishCalls?.[week])),
       correctWinner: t.score.correctWinner,
       captain: week ? t.captains?.[week] || null : null,
     })),
   };
+}
+
+// What other players may see about a team once teams lock at the premiere:
+// the five (with replacements), captains and banishment calls for weeks that have aired,
+// Traitor guesses once the Traitors are revealed. Never anything about the upcoming week.
+export function buildPublicTeams(teams, results, board, nowIso = new Date().toISOString()) {
+  const now = new Date(nowIso);
+  if (!isLocked(now)) return {};
+  const aired = new Set(WEEKS.filter((w) => new Date(w.airAt) <= now).map((w) => String(w.week)));
+  const onlyAired = (m) => Object.fromEntries(Object.entries(m || {}).filter(([w]) => aired.has(String(w))));
+  const rows = Object.fromEntries((board?.rows || []).map((r) => [r.uid, r]));
+  const status = castStatus(results);
+  const next = (loggedEpisodes(results).at(-1) ?? 0) + 1;
+  const out = {};
+  for (const t of teams) {
+    const score = scoreTeam(t, results);
+    const roster = rosterAt(t, next);
+    out[t.uid] = {
+      name: t.displayName || 'Player',
+      total: score.total,
+      rank: rows[t.uid]?.rank ?? null,
+      week: rows[t.uid]?.week ?? 0,
+      alive: rows[t.uid]?.alive ?? null,
+      five: Object.entries(roster).map(([tier, id]) => ({
+        tier: Number(tier), id, pts: score.byPlayer[id] || 0,
+        outEp: status[id]?.outEp ?? null, how: status[id]?.how ?? null,
+        replaced: (t.replacements || []).find((r) => String(r.tier) === String(tier) && r.playerId === id)
+          ? { from: (t.replacements || []).filter((r) => String(r.tier) === String(tier)).slice(-1)[0].fromEpisode } : null,
+      })),
+      captains: onlyAired(t.captains),
+      banishCalls: onlyAired(t.banishCalls),
+      traitorGuesses: (results?.traitors || []).length ? (t.traitorGuesses || []) : [],
+      bonus: score.bonus,
+      replacementsUsed: (t.replacements || []).length,
+      winnerPick: t.winnerPick || null,
+      updatedAt: nowIso,
+    };
+  }
+  return out;
+}
+
+// Points each cast member has earned (no captain bonus), for The castle page.
+export function castScores(results) {
+  const status = castStatus(results);
+  const season = results?.season || {};
+  const pts = Object.fromEntries(PLAYERS.map((p) => [p.id, 0]));
+  for (const n of loggedEpisodes(results)) {
+    const r = results.episodes[n];
+    for (const p of PLAYERS) {
+      if (isOutBefore(status, p.id, n)) continue;
+      if (status[p.id].outEp !== n) pts[p.id] += POINTS.survive;
+      if ((r.shields || []).includes(p.id)) pts[p.id] += POINTS.shield;
+      if (n === FINALE_EPISODE) {
+        if ((season.finalists || []).includes(p.id)) pts[p.id] += POINTS.finale;
+        if (season.winner === p.id) pts[p.id] += POINTS.win;
+      }
+    }
+  }
+  return PLAYERS.map((p) => ({ ...p, pts: pts[p.id], outEp: status[p.id].outEp, how: status[p.id].how }))
+    .sort((a, b) => {
+      const aIn = a.outEp === null, bIn = b.outEp === null;
+      if (aIn !== bIn) return aIn ? -1 : 1;              // still in the castle first
+      if (!aIn && a.outEp !== b.outEp) return b.outEp - a.outEp; // then most recently out
+      return b.pts - a.pts || a.name.localeCompare(b.name);
+    });
 }

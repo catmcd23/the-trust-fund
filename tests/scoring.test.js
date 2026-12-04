@@ -138,3 +138,43 @@ test('banishment calls only for players still in', async () => {
   assert.equal(canCallBanishment('taylor-hale', results, now), null);
   assert.match(canCallBanishment('jag-bains', results, now), /already out/);
 });
+
+test('leaderboard: movement, points this week, candles, banishment call', async () => {
+  const { buildLeaderboard } = await import('../js/scoring.js');
+  const r = { episodes: {
+    1: { murdered: [], banished: [], shields: [] },
+    2: { murdered: [], banished: ['jag-bains'], shields: [] },
+    3: { murdered: ['bianca-del-rio'], banished: [], shields: ['taylor-hale'] },
+  } };
+  const a = team({ uid: 'a', displayName: 'A', banishCalls: { 2: 'cody-simpson' } });
+  const b = team({ uid: 'b', displayName: 'B', picks: { ...team().picks, 2: 'joey-graziadei', 5: 'jana-craig' }, captains: { 2: 'taylor-hale' } });
+  const board = buildLeaderboard([a, b], r);
+  const A = board.rows.find((x) => x.uid === 'a'), B = board.rows.find((x) => x.uid === 'b');
+  assert.equal(board.week, 2);
+  assert.equal(B.rank, 1); assert.equal(B.prevRank, 1);
+  assert.equal(B.week, 4 + 8);           // ep3: four survivors +1 each, captain Taylor (1 + 3 shield) x2
+  assert.equal(A.alive, 3);              // Jag banished, Bianca murdered
+  assert.equal(B.alive, 5);
+  assert.equal(A.called, false);
+});
+
+test('public snapshots only after lock, hide the upcoming week', async () => {
+  const { buildPublicTeams, buildLeaderboard } = await import('../js/scoring.js');
+  const t = team({ uid: 'a', captains: { 1: 'taylor-hale', 2: 'kristin-chenoweth' }, banishCalls: { 2: 'jag-bains' }, traitorGuesses: ['q-burdette'] });
+  const r = { episodes: { 1: { murdered: [], banished: [], shields: [] } }, traitors: ['q-burdette'] };
+  assert.deepEqual(buildPublicTeams([t], r, null, '2027-01-10T12:00:00Z'), {});
+  const snap = buildPublicTeams([t], r, buildLeaderboard([t], r), '2027-01-16T12:00:00Z').a;
+  assert.deepEqual(snap.captains, { 1: 'taylor-hale' });   // week 2 hasn't aired
+  assert.deepEqual(snap.banishCalls, {});
+  assert.deepEqual(snap.traitorGuesses, ['q-burdette']);
+  assert.equal(snap.five.length, 5);
+});
+
+test('cast scores: in the castle first, then most recently out', async () => {
+  const { castScores } = await import('../js/scoring.js');
+  const list = castScores(results);
+  assert.equal(list[0].id, 'taylor-hale');           // 3 survives + shield
+  assert.equal(list[0].pts, 6);
+  const outs = list.filter((p) => p.outEp !== null).map((p) => p.id);
+  assert.deepEqual(outs, ['cody-simpson', 'jag-bains']);
+});

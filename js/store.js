@@ -94,6 +94,19 @@ async function firebaseStore() {
       return s.exists() ? s.data() : { rows: [] };
     },
     saveLeaderboard: (board) => F.setDoc(d('leaderboard', 's5'), board),
+    // Snapshots of each team that other players may see after teams lock (admin writes).
+    async savePublicTeams(map) {
+      const entries = Object.entries(map);
+      for (let i = 0; i < entries.length; i += 400) {
+        const batch = F.writeBatch(db);
+        for (const [uid, snap] of entries.slice(i, i + 400)) batch.set(d('publicTeams', uid), snap);
+        await batch.commit();
+      }
+    },
+    async getPublicTeam(uid) {
+      const s = await F.getDoc(d('publicTeams', uid));
+      return s.exists() ? s.data() : null;
+    },
 
     async createLeague(uid, name, myName) {
       const ref = await F.addDoc(F.collection(db, 'leagues'), {
@@ -148,6 +161,8 @@ function demoStore() {
     async saveResults(r) { db.episodes = r.episodes; db.season = r.season; db.traitors = r.traitors || []; commit(); },
     async getLeaderboard() { return db.leaderboard || { rows: [] }; },
     async saveLeaderboard(board) { db.leaderboard = board; commit(); },
+    async savePublicTeams(map) { db.publicTeams = { ...(db.publicTeams || {}), ...map }; commit(); },
+    async getPublicTeam(uid) { return db.publicTeams?.[uid] || null; },
 
     async createLeague(uid, name, myName) {
       const id = 'demo-' + Math.random().toString(36).slice(2, 8);

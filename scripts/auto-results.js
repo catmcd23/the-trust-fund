@@ -15,7 +15,7 @@
 import { writeFileSync } from 'node:fs';
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { buildLeaderboard } from '../js/scoring.js';
+import { buildLeaderboard, buildPublicTeams } from '../js/scoring.js';
 import { airedUnlogged, buildPrompt, parseModelJson, validateExtraction, summarize } from './lib/auto.js';
 
 const SITE = 'https://thetrustfund.app';
@@ -100,7 +100,14 @@ async function main() {
     };
     await resultsRef.set(merged);
     const teams = (await db.collection('teams').get()).docs.map((d) => ({ uid: d.id, ...d.data() }));
-    await db.doc('leaderboard/s5').set(buildLeaderboard(teams, merged));
+    const board = buildLeaderboard(teams, merged, now.toISOString());
+    await db.doc('leaderboard/s5').set(board);
+    const snaps = Object.entries(buildPublicTeams(teams, merged, board, now.toISOString()));
+    for (let i = 0; i < snaps.length; i += 400) {
+      const batch = db.batch();
+      for (const [uid, snap] of snaps.slice(i, i + 400)) batch.set(db.doc(`publicTeams/${uid}`), snap);
+      await batch.commit();
+    }
     console.log(`Saved episodes ${savedEps.join(', ')} and rebuilt the leaderboard for ${teams.length} teams.`);
   }
 
