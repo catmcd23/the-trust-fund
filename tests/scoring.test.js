@@ -93,3 +93,48 @@ test('pick validation', () => {
 test('cast status records how a player left', () => {
   assert.deepEqual(castStatus(results)['cody-simpson'], { outEp: 3, how: 'murdered' });
 });
+
+test('Name the Traitors: +3 per correct guess, max 3 guesses, captain does not double it', () => {
+  const t = team({ traitorGuesses: ['taylor-hale', 'chloe-kim', 'q-burdette'], captains: { 1: 'taylor-hale' } });
+  const r = { ...results, traitors: ['taylor-hale', 'q-burdette', 'craig-conover'] };
+  const s = scoreTeam(t, r);
+  assert.equal(s.bonus.traitorHits, 2);
+  assert.equal(s.bonus.traitorPoints, 6);
+  assert.equal(s.total, s.playerPoints + 6);
+  assert.equal(scoreTeam(team({ traitorGuesses: ['taylor-hale'] }), results).bonus.traitorPoints, 0); // not revealed yet
+});
+
+test('Call the banishment: +2 if banished in that week, either premiere episode counts, quitting does not', () => {
+  const r = { episodes: {
+    1: { murdered: [], banished: [], shields: [] },
+    2: { murdered: [], banished: ['jag-bains'], shields: [] },
+    3: { murdered: [], banished: [], left: ['casey-wilson'], shields: [] },
+  } };
+  const s = scoreTeam(team({ banishCalls: { 1: 'jag-bains', 2: 'casey-wilson' } }), r);
+  assert.equal(s.bonus.banishHits, 1);
+  assert.equal(s.bonus.banishPoints, 2);
+});
+
+test('players who leave the game are out', () => {
+  const r = { episodes: { 1: { murdered: [], banished: [], left: ['kristin-chenoweth'], shields: [] } } };
+  assert.deepEqual(castStatus(r)['kristin-chenoweth'], { outEp: 1, how: 'left' });
+  assert.equal(scoreTeam(team(), r).total, 4);
+});
+
+test('only 3 replacements per season', async () => {
+  const { replacementsLeft, MAX_REPLACEMENTS } = await import('../js/scoring.js');
+  const now = new Date('2027-01-25T12:00:00-05:00');
+  const used = [1, 2, 3].map((n) => ({ tier: 3, playerId: 'gizelle-bryant', fromEpisode: n }));
+  const t = team({ replacements: used });
+  assert.equal(MAX_REPLACEMENTS, 3);
+  assert.equal(replacementsLeft(t), 0);
+  assert.match(addReplacement(t, 5, 'jana-craig', results, now).error, /used all 3/);
+  assert.equal(replacementsLeft(team()), 3);
+});
+
+test('banishment calls only for players still in', async () => {
+  const { canCallBanishment } = await import('../js/scoring.js');
+  const now = new Date('2027-01-25T12:00:00-05:00');
+  assert.equal(canCallBanishment('taylor-hale', results, now), null);
+  assert.match(canCallBanishment('jag-bains', results, now), /already out/);
+});

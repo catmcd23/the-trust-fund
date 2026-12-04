@@ -1,19 +1,25 @@
 // Pure game logic: no DOM, no Firebase. Covered by tests/scoring.test.js.
 //
 // results = {
-//   episodes: { [n]: { murdered: [id], banished: [id], shields: [id] } },
+//   episodes: { [n]: { murdered: [id], banished: [id], left: [id], shields: [id] } },
 //   season:   { finalists: [id], winner: id | null },
+//   traitors: [id],                                  // the original Traitors, revealed in the premiere
 // }
 // team = {
 //   picks: { 1: id, 2: id, 3: id, 4: id, 5: id },   // tier -> player
 //   winnerPick: id,
+//   traitorGuesses: [id, id, id],                    // optional, locks with the team
 //   captains: { [week]: id },
-//   replacements: [{ tier, playerId, fromEpisode }],
+//   banishCalls: { [week]: id },                     // optional weekly prediction
+//   replacements: [{ tier, playerId, fromEpisode }], // at most MAX_REPLACEMENTS
 // }
 
-import { PLAYERS, WEEKS, FINALE_EPISODE, SEASON } from './data.js';
+import { PLAYERS, WEEKS, FINALE_EPISODE, SEASON, playerById } from './data.js';
 
-export const POINTS = { survive: 1, shield: 3, finale: 5, win: 10, captainMultiplier: 2 };
+export const POINTS = { survive: 1, shield: 3, finale: 5, win: 10, captainMultiplier: 2, traitorGuess: 3, banishCall: 2 };
+export const MAX_REPLACEMENTS = 3;
+export const TRAITOR_GUESSES = 3;
+const OUT_KINDS = ['murdered', 'banished', 'left'];
 
 export function weekOfEpisode(ep) {
   const w = WEEKS.find((w) => w.episodes.includes(ep));
@@ -31,7 +37,7 @@ export function castStatus(results, uptoEp = Infinity) {
   for (const n of loggedEpisodes(results)) {
     if (n > uptoEp) break;
     const r = results.episodes[n];
-    for (const how of ['murdered', 'banished']) {
+    for (const how of OUT_KINDS) {
       for (const id of r[how] || []) {
         if (status[id] && status[id].outEp === null) status[id] = { outEp: n, how };
       }
@@ -81,8 +87,24 @@ export function scoreTeam(team, results) {
     total += epTotal;
   }
 
+  // Bonus calls (never doubled by the captain).
+  const traitors = new Set(results?.traitors || []);
+  const traitorHits = [...new Set(team.traitorGuesses || [])].slice(0, TRAITOR_GUESSES).filter((id) => traitors.has(id)).length;
+  const traitorPoints = traitorHits * POINTS.traitorGuess;
+  let banishPoints = 0;
+  let banishHits = 0;
+  for (const [week, id] of Object.entries(team.banishCalls || {})) {
+    const w = WEEKS.find((x) => String(x.week) === String(week));
+    if (!w || !id) continue;
+    if (w.episodes.some((ep) => (results?.episodes?.[ep]?.banished || []).includes(id))) { banishHits++; banishPoints += POINTS.banishCall; }
+  }
+  const playerPoints = total;
+  total += traitorPoints + banishPoints;
+
   return {
     total,
+    playerPoints,
+    bonus: { traitorHits, traitorPoints, banishHits, banishPoints },
     byPlayer,
     byEpisode,
     correctWinner: !!season.winner && team.winnerPick === season.winner,
@@ -144,6 +166,25 @@ export function canSetCaptain(team, playerId, results, now = new Date()) {
   return null;
 }
 
+export function canCallBanishment(playerId, results, now = new Date()) {
+  const w = openWeek(now);
+  if (!w) return 'The season is over.';
+  if (!playerById[playerId]) return 'Pick a player.';
+  if (isOutBefore(castStatus(results), playerId, w.episodes[0])) return 'That player is already out of the game.';
+  return null;
+}
+
+export function replacementsLeft(team) {
+  return Math.max(0, MAX_REPLACEMENTS - (team.replacements || []).length);
+}
+
+export function validateTraitorGuesses(ids) {
+  const list = [...new Set(ids || [])];
+  if (list.length > TRAITOR_GUESSES) return `Pick up to ${TRAITOR_GUESSES} Traitors.`;
+  if (list.some((id) => !playerById[id])) return 'Unknown player.';
+  return null;
+}
+
 export function eligibleReplacements(team, tier, results, now = new Date()) {
   const ep = nextEpisode(now);
   if (ep === null) return [];
@@ -162,6 +203,7 @@ export function addReplacement(team, tier, playerId, results, now = new Date()) 
     return { error: 'Pick someone still in the game from the same tier.' };
   }
   const replacements = (team.replacements || []).filter((r) => !(r.tier === tier && r.fromEpisode === ep));
+  if (replacements.length >= MAX_REPLACEMENTS) return { error: `You've used all ${MAX_REPLACEMENTS} replacements. This chair stays empty.` };
   replacements.push({ tier, playerId, fromEpisode: ep });
   return { replacements };
 }

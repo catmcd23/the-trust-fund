@@ -17,7 +17,7 @@ test('saves clean results', () => {
     ep(2, { murdered: ['cody-simpson'], shields: ['taylor-hale'] }),
   ] }, empty, [1, 2]);
   assert.deepEqual(r.problems, []);
-  assert.deepEqual(r.save[2], { murdered: ['cody-simpson'], banished: [], shields: ['taylor-hale'] });
+  assert.deepEqual(r.save[2], { murdered: ['cody-simpson'], banished: [], left: [], shields: ['taylor-hale'] });
 });
 
 test('stops at an episode that is not on Wikipedia yet', () => {
@@ -41,7 +41,7 @@ test('a problem in one episode stops later episodes from saving', () => {
 
 test('players who leave another way count as out', () => {
   const r = validateExtraction({ episodes: [ep(1, { left: ['casey-wilson'] })] }, empty, [1]);
-  assert.deepEqual(r.save[1].banished, ['casey-wilson']);
+  assert.deepEqual(r.save[1].left, ['casey-wilson']);
   assert.match(r.notes.join(), /left the game another way/);
 });
 
@@ -62,4 +62,14 @@ test('summary names players and says how to fix', () => {
   assert.equal(s.title, 'Results saved: episode 1');
   assert.match(s.body, /Banished: Jag Bains/);
   assert.match(s.body, /admin\.html/);
+});
+
+test('saves the original Traitors once, and rejects a bad list', () => {
+  const ok = validateExtraction({ original_traitors: ['taylor-hale', 'q-burdette'], episodes: [ep(1)] }, empty, [1]);
+  assert.deepEqual(ok.traitors, ['taylor-hale', 'q-burdette']);
+  const bad = validateExtraction({ original_traitors: ['alan-cumming'], episodes: [ep(1)] }, empty, [1]);
+  assert.equal(bad.traitors, null);
+  assert.match(bad.problems.join(), /Traitors list/);
+  const already = validateExtraction({ original_traitors: ['chloe-kim'], episodes: [ep(2)] }, { episodes: { 1: {} }, traitors: ['taylor-hale'] }, [2]);
+  assert.equal(already.traitors, null);
 });

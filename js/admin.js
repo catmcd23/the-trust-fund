@@ -38,12 +38,13 @@ function render() {
     `<option value="${e.ep}" ${e.ep === ep ? 'selected' : ''}>Episode ${e.ep} · ${fmt(e.airAt)}${logged.includes(e.ep) ? ' ✓' : ''}</option>`).join('');
 
   const rows = stillIn.map((p) => {
-    const v = existing.murdered?.includes(p.id) ? 'murdered' : existing.banished?.includes(p.id) ? 'banished' : 'in';
+    const v = existing.murdered?.includes(p.id) ? 'murdered' : existing.banished?.includes(p.id) ? 'banished' : existing.left?.includes(p.id) ? 'left' : 'in';
     return `<tr><td><b>${esc(p.name)}</b><div class="cell-sub">Tier ${p.tier}</div></td>
       <td><select name="fate-${p.id}" aria-label="${esc(p.name)} result">
         <option value="in" ${v === 'in' ? 'selected' : ''}>Survived</option>
         <option value="murdered" ${v === 'murdered' ? 'selected' : ''}>Murdered</option>
-        <option value="banished" ${v === 'banished' ? 'selected' : ''}>Banished</option></select></td>
+        <option value="banished" ${v === 'banished' ? 'selected' : ''}>Banished</option>
+        <option value="left" ${v === 'left' ? 'selected' : ''}>Left the game</option></select></td>
       <td class="num"><input type="checkbox" name="shield-${p.id}" aria-label="${esc(p.name)} won a shield" ${existing.shields?.includes(p.id) ? 'checked' : ''} style="width:22px;height:22px;accent-color:#e8b04b"></td></tr>`;
   }).join('');
 
@@ -69,6 +70,12 @@ function render() {
     ${logged.includes(ep) ? `<button class="btn block" data-action="clear">Clear episode ${ep}</button>` : ''}
     <p class="sub">Logged so far: ${logged.length ? logged.map((n) => 'Ep ' + n).join(', ') : 'none'}.
       Fix mistakes by re-saving an episode: scores recalculate for everyone.</p>
+    <form class="card stack" data-form="traitors">
+      <h2>Original Traitors</h2>
+      <p class="sub">Revealed in the premiere. Used to score "Name the Traitors". The automatic job fills this in; tick them here if it didn't.</p>
+      ${PLAYERS.map((p) => `<label class="check"><input type="checkbox" name="traitor-${p.id}" ${(S.results.traitors || []).includes(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}
+      <button class="btn block" type="submit">Save Traitors</button>
+    </form>
     <button class="btn block" data-action="rebuild">Rebuild leaderboard</button>
     <p class="sub">Saving an episode rebuilds the leaderboard automatically. Use this after the premiere locks teams, or if a save was interrupted.</p>
     <a href="./">Back to the game</a>`);
@@ -89,7 +96,21 @@ root.addEventListener('change', (e) => {
 root.addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  const data = { murdered: [], banished: [], shields: [] };
+  if (e.target.dataset.form === 'traitors') {
+    const traitors = [...f.keys()].filter((k) => k.startsWith('traitor-')).map((k) => k.slice(8));
+    try {
+      const results = await S.store.getResults();
+      results.traitors = traitors;
+      await S.store.saveResults(results);
+      S.results = results;
+      const n = await rebuildLeaderboard();
+      S.msg = `Saved ${traitors.length} original Traitors. Leaderboard updated for ${n} teams.`;
+    } catch (err) {
+      S.msg = 'Save failed: ' + (err.message || err);
+    }
+    return render();
+  }
+  const data = { murdered: [], banished: [], left: [], shields: [] };
   for (const [k, v] of f.entries()) {
     if (k.startsWith('fate-') && v !== 'in') data[v].push(k.slice(5));
     if (k.startsWith('shield-')) data.shields.push(k.slice(7));

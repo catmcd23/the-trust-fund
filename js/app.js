@@ -2,6 +2,7 @@ import { SEASON, TIERS, PLAYERS, WEEKS, FINALE_EPISODE, playerById, tierById } f
 import {
   POINTS, scoreTeam, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
   weekOfEpisode, validatePicks, canSetCaptain, eligibleReplacements, addReplacement,
+  canCallBanishment, replacementsLeft, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
 
@@ -109,6 +110,8 @@ function signInView() {
         <div class="row"><span>Make the finale</span><b>+${POINTS.finale}</b></div>
         <div class="row"><span>Win the season</span><b>+${POINTS.win}</b></div>
         <div class="row"><span>Your captain</span><b>×${POINTS.captainMultiplier}</b></div>
+        <div class="row"><span>Each Traitor you name</span><b>+${POINTS.traitorGuess}</b></div>
+        <div class="row"><span>Call the weekly banishment</span><b>+${POINTS.banishCall}</b></div>
       </div>
       <p class="sub">Teams lock when the season premieres, ${esc(fmt(SEASON.lockAt))}.</p>
       <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
@@ -145,6 +148,7 @@ function pickView() {
       tier: 1,
       picks: { ...(t?.picks || {}) },
       winnerPick: t?.winnerPick || '',
+      traitorGuesses: [...(t?.traitorGuesses || [])],
       displayName: t?.displayName || (S.user.name || '').split(' ')[0] || '',
     };
   }
@@ -165,6 +169,10 @@ function pickView() {
   const options = [...PLAYERS].sort((a, b) => a.name.localeCompare(b.name))
     .map((p) => `<option value="${p.id}" ${d.winnerPick === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const count = Object.keys(d.picks).filter((k) => d.picks[k]).length;
+  const guessChips = [...PLAYERS].sort((a, b) => a.name.localeCompare(b.name)).map((p) => {
+    const on = d.traitorGuesses.includes(p.id);
+    return `<button class="chip" data-action="traitor-guess" data-id="${p.id}" aria-pressed="${on}">${esc(p.name)}</button>`;
+  }).join('');
 
   return layout({
     title: S.team ? 'Edit your five' : 'Pick your five',
@@ -180,6 +188,11 @@ function pickView() {
         <label class="field" for="dname">Your name on leaderboards
           <input id="dname" type="text" maxlength="24" autocomplete="nickname" data-bind="displayName" value="${esc(d.displayName)}"></label>
         <p class="fine" style="text-align:left;margin:0">Friends will see this. A first name or nickname is plenty.</p>
+      </div>
+      <div class="card stack">
+        <div class="row"><h2>Bonus: Name the Traitors</h2><span class="meta">${d.traitorGuesses.length} of ${TRAITOR_GUESSES}</span></div>
+        <p class="sub">Optional. Who do you think the Traitors are? +${POINTS.traitorGuess} for each one you get right when they're revealed in the premiere. Picks can be on your team or not.</p>
+        <div class="chips">${guessChips}</div>
       </div>
       <div class="row"><span class="meta">${count} of 5 picked</span>
         ${S.team ? '<a href="#/team" data-action="cancel-edit">Cancel</a>' : ''}</div>
@@ -206,20 +219,22 @@ function teamView() {
     const st = status[id] || {};
     const out = isOutBefore(status, id, ep) || (st.outEp !== null && !week);
     const pill = out
-      ? `<span class="pill out">${st.how === 'murdered' ? 'Murdered' : 'Banished'} · Ep ${st.outEp}</span>`
+      ? `<span class="pill out">${{ murdered: 'Murdered', banished: 'Banished', left: 'Left the game' }[st.how] || 'Out'} · Ep ${st.outEp}</span>`
       : lastShields.includes(id) ? `<span class="pill shield">Won a shield · Ep ${lastEp}</span>` : '<span class="pill">In the castle</span>';
     const isCap = captain === id;
     const capBtn = !out && week
       ? `<button class="cap" data-action="captain" data-id="${id}" aria-pressed="${isCap}" aria-label="${isCap ? esc(nameOf(id)) + ' is captain' : 'Make ' + esc(nameOf(id)) + ' captain'}">C</button>` : '';
     let replace = '';
-    if (out && week) {
+    if (out && week && replacementsLeft(t) === 0) {
+      replace = `<p class="sub" style="margin:10px 0 0">Empty chair: you've used all ${MAX_REPLACEMENTS} replacements.</p>`;
+    } else if (out && week) {
       if (S.replacingTier === tier.id) {
         const opts = eligibleReplacements(t, tier.id, S.results, n).map((p) =>
           `<button class="player" data-action="replace" data-tier="${tier.id}" data-id="${p.id}"><span><span class="name">${esc(p.name)}</span><br><span class="known">${esc(p.knownFor)}</span></span></button>`).join('');
         replace = `<div class="stack" style="margin-top:10px">${opts || '<p class="sub">No one is left in this tier.</p>'}
           <button class="btn block" data-action="replace-cancel">Cancel</button></div>`;
       } else {
-        replace = `<button class="btn outline-gold block" style="margin-top:10px" data-action="replace-open" data-tier="${tier.id}">Pick a ${esc(tier.name.toLowerCase())} replacement</button>`;
+        replace = `<button class="btn outline-gold block" style="margin-top:10px" data-action="replace-open" data-tier="${tier.id}">Pick a ${esc(tier.name.toLowerCase())} replacement (${replacementsLeft(t)} left)</button>`;
       }
     }
     return `<div class="card ${isCap ? 'gold' : out ? 'dashed' : ''}">
@@ -253,6 +268,29 @@ function teamView() {
   }
   const banner = banners.join('');
 
+  // Weekly banishment call.
+  let callCard = '';
+  if (week) {
+    const call = t.banishCalls?.[week.week] || '';
+    const stillIn = PLAYERS.filter((p) => !isOutBefore(status, p.id, week.episodes[0])).sort((a, b) => a.name.localeCompare(b.name));
+    callCard = `<div class="card stack">
+      <label class="field" for="banish">Call the banishment: who goes home at the round table this week?
+        <select id="banish" data-action="banish-call"><option value="">Make your call</option>
+        ${stillIn.map((p) => `<option value="${p.id}" ${call === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <span class="sub">+${POINTS.banishCall} if you're right. Locks with your captain, ${esc(fmt(week.airAt))}.</span>
+    </div>`;
+  }
+
+  // Bonus calls so far.
+  const b = me.score.bonus;
+  const guesses = t.traitorGuesses || [];
+  const revealed = (S.results.traitors || []).length > 0;
+  const bonusCard = `<div class="card stack">
+    <div class="row"><h2>Bonus calls</h2><b>${b.traitorPoints + b.banishPoints} pts</b></div>
+    <span class="sub">Traitors: ${guesses.length ? guesses.map((id) => esc(nameOf(id)) + (revealed ? ((S.results.traitors || []).includes(id) ? ' ✓' : ' ✗') : '')).join(', ') : 'no guesses'}${revealed ? ` · ${b.traitorHits} right` : ' · revealed in the premiere'}</span>
+    <span class="sub">Banishment calls right: ${b.banishHits}</span>
+  </div>`;
+
   return layout({
     title: 'My team',
     meta: lastEp ? `After episode ${lastEp}` : SEASON.label,
@@ -264,10 +302,12 @@ function teamView() {
       </div>
       ${banner}
       ${S.joinLeague ? joinCard() : ''}
-      <h2>Your five</h2>
+      ${callCard}
+      <div class="row"><h2>Your five</h2><span class="meta">${replacementsLeft(t)} of ${MAX_REPLACEMENTS} replacements left</span></div>
       ${cards}
       ${formerPts ? `<p class="sub">Plus ${formerPts} pts from players you've replaced.</p>` : ''}
-      <p class="fine" style="text-align:left">Survive an episode +1 · Win a shield +3 · Make the finale +5 · Win +10 · Captain ×2</p>`,
+      ${bonusCard}
+      <p class="fine" style="text-align:left">Survive an episode +1 · Win a shield +3 · Make the finale +5 · Win +10 · Captain ×2 · Each Traitor named +3 · Banishment called +2</p>`,
   });
 }
 
@@ -365,7 +405,8 @@ function rulesView() {
         <ol>
           <li>Before the premiere (${esc(fmt(SEASON.lockAt))}), pick 5 players: one from each tier, from headliners to wildcards.</li>
           <li>Each week, pick a captain. Your captain scores double for that week's episodes.</li>
-          <li>If one of your players is murdered or banished, pick a replacement from the same tier. They score from the next episode.</li>
+          <li>If one of your players is murdered, banished or leaves, pick a replacement from the same tier. They score from the next episode. You get ${MAX_REPLACEMENTS} replacements for the whole season; after that, a lost player's chair stays empty.</li>
+          <li>Bonus calls: before the premiere, name up to ${TRAITOR_GUESSES} players you think are Traitors (+${POINTS.traitorGuess} each one you get right). Each week, call who gets banished at the round table (+${POINTS.banishCall} if you're right).</li>
         </ol>
         <h2>Points</h2>
         <ul>
@@ -374,7 +415,7 @@ function rulesView() {
           <li>Make the finale: +${POINTS.finale}</li>
           <li>Win the season: +${POINTS.win}</li>
         </ul>
-        <p>No negative points. Ties are broken by your "who wins the season" call.</p>
+        <p>No negative points. Your captain doubles their own points, not bonus calls. Ties are broken by your "who wins the season" call.</p>
         <h2>Leagues</h2>
         <p>Everyone is on the main leaderboard. Start a private league and share the invite link. Your one team counts in every league you join.</p>
         <h2>The fine print</h2>
@@ -394,6 +435,21 @@ app.addEventListener('input', (e) => {
   const val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   if (key === 'ageChecked') { S.ageChecked = val; render(); return; }
   if (S.draft) S.draft[key] = val;
+});
+
+app.addEventListener('change', (e) => {
+  if (e.target.dataset.action !== 'banish-call') return;
+  const id = e.target.value;
+  const n = now();
+  const err = id ? canCallBanishment(id, S.results, n) : null;
+  if (err) { S.msg = err; return render(); }
+  const week = openWeek(n).week;
+  act(async () => {
+    const banishCalls = { ...(S.team.banishCalls || {}) };
+    if (id) banishCalls[week] = id; else delete banishCalls[week];
+    await S.store.updateTeam(S.user.uid, { banishCalls });
+    S.team.banishCalls = banishCalls;
+  });
 });
 
 app.addEventListener('submit', (e) => {
@@ -438,9 +494,16 @@ app.addEventListener('click', (e) => {
     }
     case 'cancel-edit':
       S.draft = null; return;
+    case 'traitor-guess': {
+      const g = S.draft.traitorGuesses;
+      if (g.includes(id)) S.draft.traitorGuesses = g.filter((x) => x !== id);
+      else if (g.length < TRAITOR_GUESSES) g.push(id);
+      else { S.msg = `You can name up to ${TRAITOR_GUESSES} Traitors. Tap one to remove it first.`; }
+      return render();
+    }
     case 'save-team': {
       const d = S.draft;
-      const err = validatePicks(d.picks) || (!d.winnerPick && 'Make your "who wins" call.') ||
+      const err = validatePicks(d.picks) || validateTraitorGuesses(d.traitorGuesses) || (!d.winnerPick && 'Make your "who wins" call.') ||
         (!d.displayName.trim() && 'Add a name for the leaderboards.');
       if (err) { S.msg = err; return render(); }
       if (isLocked(n)) { S.msg = 'Teams are locked.'; return render(); }
@@ -449,7 +512,9 @@ app.addEventListener('click', (e) => {
           displayName: d.displayName.trim().slice(0, 24),
           picks: d.picks,
           winnerPick: d.winnerPick,
+          traitorGuesses: d.traitorGuesses,
           captains: S.team?.captains || {},
+          banishCalls: S.team?.banishCalls || {},
           replacements: S.team?.replacements || [],
         }, !S.team);
         const newName = d.displayName.trim().slice(0, 24);

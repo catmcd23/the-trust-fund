@@ -85,7 +85,7 @@ async function firebaseStore() {
     async getResults() {
       const s = await F.getDoc(d('results', 's5'));
       const data = s.exists() ? s.data() : {};
-      return { episodes: data.episodes || {}, season: data.season || {} };
+      return { episodes: data.episodes || {}, season: data.season || {}, traitors: data.traitors || [] };
     },
     saveResults: (results) => F.setDoc(d('results', 's5'), results),
     // The admin rebuilds this after each episode; everyone else reads one document.
@@ -144,8 +144,8 @@ function demoStore() {
     async updateTeam(uid, patch) { db.teams[uid] = { ...db.teams[uid], ...patch }; commit(); },
     async listTeams() { return Object.entries(db.teams).map(([uid, t]) => ({ uid, ...t })); },
 
-    async getResults() { return { episodes: db.episodes, season: db.season }; },
-    async saveResults(r) { db.episodes = r.episodes; db.season = r.season; commit(); },
+    async getResults() { return { episodes: db.episodes, season: db.season, traitors: db.traitors || [] }; },
+    async saveResults(r) { db.episodes = r.episodes; db.season = r.season; db.traitors = r.traitors || []; commit(); },
     async getLeaderboard() { return db.leaderboard || { rows: [] }; },
     async saveLeaderboard(board) { db.leaderboard = board; commit(); },
 

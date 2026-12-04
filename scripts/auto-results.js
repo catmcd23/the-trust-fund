@@ -69,7 +69,7 @@ async function main() {
   const resultsRef = db.doc('results/s5');
   const snap = await resultsRef.get();
   const data = snap.exists ? snap.data() : {};
-  const results = { episodes: data.episodes || {}, season: data.season || {} };
+  const results = { episodes: data.episodes || {}, season: data.season || {}, traitors: data.traitors || [] };
 
   const todo = airedUnlogged(results, now);
   if (!todo.length) { console.log('Nothing to do: every aired episode already has results.'); return; }
@@ -96,6 +96,7 @@ async function main() {
     const merged = {
       episodes: { ...results.episodes, ...checked.save },
       season: checked.season || results.season,
+      traitors: checked.traitors || results.traitors,
     };
     await resultsRef.set(merged);
     const teams = (await db.collection('teams').get()).docs.map((d) => ({ uid: d.id, ...d.data() }));

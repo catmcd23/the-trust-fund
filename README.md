@@ -8,7 +8,8 @@ An unofficial fan project, not affiliated with Peacock, NBCUniversal or the show
 
 1. Before the premiere (Thu, Jan 14, 2027, 9 p.m. ET), pick 5 players, one from each of 5 tiers, plus a "who wins" call for the tiebreaker.
 2. Pick a captain each week. The captain scores double.
-3. If a player is murdered or banished, pick a replacement from the same tier. They score from the next episode.
+3. If a player is murdered, banished or leaves, pick a replacement from the same tier. They score from the next episode. **3 replacements per season**; after that the chair stays empty.
+4. Bonus calls: before the premiere, name up to 3 Traitors (+3 each one right). Each week, call who gets banished at the round table (+2 if right).
 
 | Event | Points |
 |---|---|
@@ -16,8 +17,10 @@ An unofficial fan project, not affiliated with Peacock, NBCUniversal or the show
 | Win a shield | +3 |
 | Make the finale | +5 |
 | Win the season | +10 |
+| Each Traitor you name correctly | +3 |
+| Correct weekly banishment call | +2 |
 
-No negative points. Everyone is on the main leaderboard. Anyone can start a private league with an invite link. Each fan has one team that counts in every league.
+No negative points. The captain doubles their own points, not bonus calls. Everyone is on the main leaderboard. Anyone can start a private league with an invite link. Each fan has one team that counts in every league.
 
 ## Try it now (demo mode)
 

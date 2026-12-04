@@ -32,16 +32,18 @@ ${cast}
 For each episode, list:
 - murdered: players murdered by the Traitors (their murder is revealed in that episode)
 - banished: players banished at that episode's round table
-- left: players who left the game any other way in that episode (withdrew, removed, "recruited" does NOT count as leaving)
+- left: players who left the game any other way in that episode (withdrew, removed). Being "recruited" as a Traitor does NOT count as leaving
 - shields: players who won a shield in that episode
 
 Rules:
 - Only report what the article explicitly states. Never guess or use outside knowledge.
 - If the article doesn't cover an episode yet, set "reported": false for it and leave its lists empty.
 - Use the article's episode numbering.
+- Also list "original_traitors": the players chosen as Traitors at the start of the season (not later recruits), if the article says who they are. Otherwise an empty list.
 ${wantFinale ? '- Also report the finale: the players still in the game at the end ("finalists") and the winner(s). If there is no single winner (for example Traitors win together), set "winner" to null and explain in notes.\n' : ''}
 Reply with JSON only, no other text:
-{"episodes":[{"episode":1,"reported":true,"murdered":[],"banished":[],"left":[],"shields":[],"notes":""}],
+{"original_traitors":[],
+ "episodes":[{"episode":1,"reported":true,"murdered":[],"banished":[],"left":[],"shields":[],"notes":""}],
  "finale":{"reported":false,"finalists":[],"winner":null,"notes":""}}
 
 Article wikitext:
@@ -75,26 +77,28 @@ export function validateExtraction(extraction, results, episodes) {
 
     const list = (k) => [...new Set((e[k] || []).map(String))];
     const murdered = list('murdered');
-    const banished = [...list('banished'), ...list('left')];
+    const banished = list('banished');
+    const left = list('left');
     const shields = list('shields');
     const status = castStatus(working);
     const errs = [];
 
-    for (const id of [...murdered, ...banished, ...shields]) {
+    for (const id of [...murdered, ...banished, ...left, ...shields]) {
       if (!playerById[id]) errs.push(`unknown player "${id}"`);
       else if (isOutBefore(status, id, n)) errs.push(`${playerById[id].name} was already out`);
     }
-    for (const id of murdered) if (banished.includes(id)) errs.push(`${playerById[id]?.name || id} is both murdered and banished`);
+    const outs = [...murdered, ...banished, ...left];
+    for (const id of new Set(outs)) if (outs.filter((x) => x === id).length > 1) errs.push(`${playerById[id]?.name || id} is listed as leaving twice`);
     for (const id of shields) if (murdered.includes(id)) errs.push(`${playerById[id]?.name || id} won a shield but was murdered`);
-    if (murdered.length + banished.length > MAX_OUT_PER_EPISODE) errs.push(`${murdered.length + banished.length} players out in one episode looks wrong`);
+    if (outs.length > MAX_OUT_PER_EPISODE) errs.push(`${outs.length} players out in one episode looks wrong`);
 
     if (errs.length) { problems.push(`Episode ${n}: ${[...new Set(errs)].join('; ')}.`); break; }
 
-    if (murdered.length + banished.length === 0) notes.push(`Episode ${n}: no one left the game. Worth a quick check.`);
-    if (list('left').length) notes.push(`Episode ${n}: ${list('left').map((id) => playerById[id].name).join(', ')} left the game another way (saved as banished).`);
+    if (outs.length === 0) notes.push(`Episode ${n}: no one left the game. Worth a quick check.`);
+    if (left.length) notes.push(`Episode ${n}: ${left.map((id) => playerById[id].name).join(', ')} left the game another way (not a banishment).`);
     if (e.notes) notes.push(`Episode ${n} note from the reader: ${e.notes}`);
 
-    save[n] = { murdered, banished, shields };
+    save[n] = { murdered, banished, left, shields };
     working.episodes[n] = save[n];
 
     if (n === FINALE_EPISODE) {
@@ -109,19 +113,27 @@ export function validateExtraction(extraction, results, episodes) {
       if (!f.winner) notes.push(`Finale: no single winner saved. ${f.notes || ''}`.trim());
     }
   }
-  return { save, season, problems, notes };
+  // The original Traitors, for "Name the Traitors". Saved once, the first time they're reported.
+  let traitors = null;
+  if (!(results.traitors || []).length && Object.keys(save).length) {
+    const t = [...new Set((extraction.original_traitors || []).map(String))];
+    if (t.length && t.length <= 6 && t.every((id) => playerById[id])) traitors = t;
+    else if (t.length) problems.push(`The original Traitors list didn't check out (${t.join(', ')}), so it wasn't saved. Tick them on the admin page.`);
+  }
+  return { save, season, traitors, problems, notes };
 }
 
-export function summarize({ save, season, problems, notes }, siteUrl) {
+export function summarize({ save, season, traitors, problems, notes }, siteUrl) {
   const name = (id) => playerById[id]?.name || id;
   const names = (ids) => (ids.length ? ids.map(name).join(', ') : 'none');
   const saved = Object.keys(save).map(Number).sort((a, b) => a - b);
   const lines = [];
   for (const n of saved) {
     const r = save[n];
-    lines.push(`**Episode ${n}**`, `- Murdered: ${names(r.murdered)}`, `- Banished: ${names(r.banished)}`,
+    lines.push(`**Episode ${n}**`, `- Murdered: ${names(r.murdered)}`, `- Banished: ${names(r.banished)}`, ...(r.left?.length ? [`- Left the game: ${names(r.left)}`] : []),
       `- Shields: ${r.shields.length ? names(r.shields) : 'none found. If someone won one, add it.'}`, '');
   }
+  if (traitors) lines.push('**Original Traitors** (for Name the Traitors)', `- ${names(traitors)}`, '');
   if (season) lines.push(`**Finale**`, `- Finalists: ${names(season.finalists)}`, `- Winner: ${season.winner ? name(season.winner) : 'not saved'}`, '');
   if (problems.length) lines.push('**Needs you**', ...problems.map((p) => `- ${p}`), '');
   if (notes.length) lines.push('**Notes**', ...notes.map((p) => `- ${p}`), '');

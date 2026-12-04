@@ -4,6 +4,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { SEASON, WEEKS } from '../js/data.js';
+import { MAX_REPLACEMENTS, TRAITOR_GUESSES } from '../js/scoring.js';
 
 const ms = (iso) => new Date(iso).getTime();
 const openWeek = WEEKS.map((w) => `request.time < timestamp.value(${ms(w.airAt)}) ? '${w.week}'`).join('\n        : ') + "\n        : 'over'";
@@ -22,15 +23,22 @@ service cloud.firestore {
     function validName(n) { return n is string && n.size() > 0 && n.size() <= 24; }
     function changedKeys() { return request.resource.data.diff(resource.data).affectedKeys(); }
 
-    // Picks and the winner call lock at the premiere: ${SEASON.lockAt}.
+    // Picks, the winner call and Traitor guesses lock at the premiere: ${SEASON.lockAt}.
     function beforeLock() { return request.time < timestamp.value(${ms(SEASON.lockAt)}); }
 
-    // The only week whose captain can still be set: the first one that hasn't aired.
+    // The only week whose captain (and banishment call) can still be set: the first one that hasn't aired.
     function openWeek() {
       return ${openWeek};
     }
     function captainChanges() {
       return request.resource.data.get('captains', {}).diff(resource.data.get('captains', {})).affectedKeys();
+    }
+    function banishCallChanges() {
+      return request.resource.data.get('banishCalls', {}).diff(resource.data.get('banishCalls', {})).affectedKeys();
+    }
+    function limitsOk() {
+      return request.resource.data.get('replacements', []).size() <= ${MAX_REPLACEMENTS}
+        && request.resource.data.get('traitorGuesses', []).size() <= ${TRAITOR_GUESSES};
     }
 
     match /users/{uid} {
@@ -49,11 +57,14 @@ service cloud.firestore {
       allow create: if isSelf(uid) && beforeLock()
         && request.resource.data.picks is map
         && request.resource.data.picks.size() == 5
-        && validName(request.resource.data.displayName);
+        && validName(request.resource.data.displayName)
+        && limitsOk();
       allow update: if isSelf(uid)
         && validName(request.resource.data.displayName)
+        && limitsOk()
         && captainChanges().hasOnly([openWeek()])
-        && (beforeLock() || !changedKeys().hasAny(['picks', 'winnerPick', 'displayName', 'createdAt']));
+        && banishCallChanges().hasOnly([openWeek()])
+        && (beforeLock() || !changedKeys().hasAny(['picks', 'winnerPick', 'traitorGuesses', 'displayName', 'createdAt']));
       allow delete: if false;
     }
 
