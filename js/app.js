@@ -590,7 +590,7 @@ function draftLeagueBody(l) {
   const owner = l.ownerUid === S.user.uid;
   const n = l.members.length;
   const head = `<div class="card stack">
-    <div class="row"><h2>${esc(l.name)}</h2><span class="meta">Draft league · ${d.status === 'waiting' ? `${n} of ${DRAFT_MAX}` : `${n} players`}</span></div>
+    <div class="row"><b>Draft league</b><span class="meta">${d.status === 'waiting' ? `${n} of ${DRAFT_MAX} players` : `${n} players`}</span></div>
     ${d.status === 'waiting' && n < DRAFT_MAX ? `<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <button class="btn primary" data-action="copy-invite" data-id="${esc(l.id)}">Copy invite link</button>
       <button class="btn" data-action="share" data-id="${esc(l.id)}">Share</button></div>` : ''}
@@ -735,6 +735,13 @@ function bonusSummary(t, b) {
 function teamSwitcher() {
   const drafts = S.leagues.filter((l) => isDraft(l) && l.draft?.status === 'done' && l.members.includes(S.user.uid));
   if (!drafts.length) return '';
+  if (drafts.length > 1) {
+    return `<div class="league-pick"><label for="team-select">Showing</label>
+      <select id="team-select" data-action="pick-team">
+        <option value="classic" ${S.teamCtx === 'classic' ? 'selected' : ''}>Main team</option>
+        ${drafts.map((l) => `<option value="${esc(l.id)}" ${S.teamCtx === l.id ? 'selected' : ''}>${esc(l.name)} · draft team</option>`).join('')}
+      </select></div>`;
+  }
   return `<div class="tabs" role="tablist" aria-label="Your teams">
     <button role="tab" aria-selected="${S.teamCtx === 'classic'}" data-action="team-ctx" data-id="classic">Main team</button>
     ${drafts.map((l) => `<button role="tab" aria-selected="${S.teamCtx === l.id}" data-action="team-ctx" data-id="${esc(l.id)}">${esc(l.name)}</button>`).join('')}
@@ -1029,7 +1036,7 @@ function leaguesView() {
       { uid, name: league.names?.[uid] || 'Player', total: 0, week: 0, correctWinner: false, captain: null, alive: null, prevRank: null }));
     body = `
       <div class="card stack">
-        <div class="row"><h2>${esc(league.name)}</h2><span class="meta">${plural(league.members.length, 'player')}</span></div>
+        <div class="row"><b>Invite friends</b><span class="meta">${plural(league.members.length, 'player')}</span></div>
         <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
           <button class="btn primary" data-action="copy-invite" data-id="${esc(league.id)}">Copy invite link</button>
           <button class="btn" data-action="share" data-id="${esc(league.id)}">Share</button>
@@ -1046,9 +1053,14 @@ function leaguesView() {
       ${S.joinLeague ? joinCard() : ''}
       ${seasonTrack()}
       ${S.creating ? createForm(true) : ''}
-      ${tabs.length ? `<div class="tabs" role="tablist" aria-label="Your leagues">
-        ${tabs.map((x) => `<button role="tab" aria-selected="${x.id === S.tab && !S.creating}" data-action="tab" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
-        <button data-action="start-league" aria-pressed="${!!S.creating}" style="font-weight:700;color:var(--crimson)" aria-label="New league">+ New</button>
+      ${tabs.length ? `<div class="league-pick">
+        <label for="league-select">Your league${tabs.length > 1 ? 's' : ''}</label>
+        <div class="row">
+          <select id="league-select" data-action="pick-league">
+            ${tabs.map((x) => `<option value="${esc(x.id)}" ${x.id === S.tab ? 'selected' : ''}>${esc(x.name)}${isDraft(x) ? ' · Draft' : ''}</option>`).join('')}
+          </select>
+          <button class="btn" data-action="start-league" aria-pressed="${!!S.creating}" style="flex:none;color:var(--crimson)">+ New</button>
+        </div>
       </div>` : ''}
       ${body}
       ${S.creating || league ? '' : createForm(false)}
@@ -1143,6 +1155,13 @@ app.addEventListener('input', (e) => {
 });
 
 app.addEventListener('change', (e) => {
+  if (e.target.dataset.action === 'pick-team') {
+    S.teamCtx = e.target.value; S.replacingTier = null; return render();
+  }
+  if (e.target.dataset.action === 'pick-league') {
+    S.tab = e.target.value; S.tabChosen = true; S.creating = false; S.draftConfirm = null; S.draftTier = null;
+    return render();
+  }
   if (e.target.dataset.action === 'draft-hours') {
     const l = S.leagues.find((x) => x.id === S.tab);
     const pickHours = Number(e.target.value);
