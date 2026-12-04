@@ -78,6 +78,7 @@ No build step: plain HTML, CSS and JavaScript modules.
 | `teams/{uid}` | Only that player (and the admin) | That player. Picks lock at the premiere; only the current week's captain can change. |
 | `leagues/{id}` | Signed-in players | Owner creates; anyone can add or remove only themselves. Draft leagues: max 4, closed once the draft starts; the owner starts it; a pick is only allowed on your turn (or by anyone once the turn's time runs out), one player at a time. |
 | `draftTeams/{leagueId_uid}` | That player (and the admin) | That player: draft-team captains, current week only |
+| `polls/{week}`, `polls/{week}/votes/{uid}` | Everyone (tallies); only you (your vote) | Each player once per week, while that week is open. The vote and the +1 on the tally are checked against each other. |
 | `leagueBoards/{leagueId}` | Signed-in players | Admin: draft league standings, rebuilt with the leaderboard |
 | `results/s5` | Everyone | Admin: every episode's results in one document |
 | `leaderboard/s5` | Everyone | Admin: rebuilt automatically each time an episode is saved |

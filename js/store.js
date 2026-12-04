@@ -87,6 +87,21 @@ async function firebaseStore() {
     },
     moderateTeam: (uid, changes) => F.updateDoc(d('teams', uid), changes),
     deleteLeague: (id) => F.deleteDoc(d('leagues', id)),
+    // ---- Weekly poll ----
+    async getPoll(week) {
+      const s = await F.getDoc(d('polls', String(week)));
+      return s.exists() ? s.data() : { counts: {}, total: 0 };
+    },
+    async getMyVote(week, uid) {
+      const s = await F.getDoc(F.doc(db, 'polls', String(week), 'votes', uid));
+      return s.exists() ? s.data().choice : null;
+    },
+    async vote(week, uid, choice) {
+      const b = F.writeBatch(db);
+      b.set(F.doc(db, 'polls', String(week), 'votes', uid), { choice, at: Date.now() });
+      b.set(d('polls', String(week)), { counts: { [choice]: F.increment(1) }, total: F.increment(1) }, { merge: true });
+      await b.commit();
+    },
     // Admin: also remove a deleted draft league's standings and members' draft captains.
     async deleteLeagueExtras(id) {
       const q = await F.getDocs(F.query(F.collection(db, 'draftTeams'), F.where('leagueId', '==', id)));
@@ -206,6 +221,20 @@ function demoStore() {
     async listLeagues() { return Object.entries(db.leagues).map(([id, l]) => ({ id, ...l })); },
     async moderateTeam(uid, changes) { Object.assign(db.teams[uid], changes); commit(); },
     async deleteLeague(id) { delete db.leagues[id]; commit(); },
+    async getPoll(week) {
+      const p = db.polls?.[week];
+      // Demo: a few pretend votes so the results bar has something to show.
+      return p || { counts: {}, total: 0 };
+    },
+    async getMyVote(week, uid) { return db.pollVotes?.[`${week}_${uid}`] || null; },
+    async vote(week, uid, choice) {
+      db.pollVotes = { ...(db.pollVotes || {}), [`${week}_${uid}`]: choice };
+      db.polls = db.polls || {};
+      const fake = { 'cody-simpson': 3, 'kristin-chenoweth': 2, 'jag-bains': 4, 'bianca-del-rio': 1 };
+      const p = db.polls[week] || { counts: { ...fake }, total: 10 };
+      p.counts[choice] = (p.counts[choice] || 0) + 1; p.total += 1;
+      db.polls[week] = p; commit();
+    },
     async deleteLeagueExtras(id) {
       for (const k of Object.keys(db.draftTeams || {})) if (k.startsWith(id + '_')) delete db.draftTeams[k];
       if (db.leagueBoards) delete db.leagueBoards[id];

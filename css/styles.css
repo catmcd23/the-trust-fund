@@ -311,3 +311,13 @@ form:has(input[name="mode"][value="draft"]:checked) .draft-only { display: grid;
 .league-pick .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .league-pick select { width: 100%; font-size: 18px; }
 .league-pick .btn { width: auto; padding: 0 16px; white-space: nowrap; }
+
+/* Weekly poll */
+.poll { border-color: var(--crimson); }
+.poll select { font: inherit; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; min-height: 46px; }
+.pollrow { position: relative; display: flex; justify-content: space-between; gap: 10px; padding: 9px 12px; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; font-size: 14px; background: #fff; }
+.pollrow i { position: absolute; inset: 0 auto 0 0; background: #FFE3A3; z-index: 0; }
+.pollrow span, .pollrow > b { position: relative; z-index: 1; }
+.pollrow.mine i { background: var(--gold); }
+.pollrow.right { border-color: var(--emerald); box-shadow: 2px 2px 0 var(--emerald); }
+.pollrow.right i { background: #BFE8D3; }

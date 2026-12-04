@@ -3,7 +3,7 @@
 // Then paste firestore.rules into Firebase console > Firestore > Rules and Publish.
 
 import { writeFileSync } from 'node:fs';
-import { SEASON, WEEKS } from '../js/data.js';
+import { SEASON, WEEKS, PLAYERS } from '../js/data.js';
 import { MAX_REPLACEMENTS, TRAITOR_GUESSES } from '../js/scoring.js';
 import { DRAFT_MAX, DRAFT_MIN, PICK_HOURS } from '../js/draft.js';
 
@@ -170,6 +170,32 @@ service cloud.firestore {
     match /leaderboard/{id} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+    // Weekly poll. polls/{week} holds the tally; polls/{week}/votes/{uid} is each person's one vote.
+    // A vote and its +1 on the tally are written together, and each checks the other, so nobody
+    // can vote twice or add more than one. Voting is open only for the current week.
+    match /polls/{week} {
+      function voteRef() { return /databases/$(database)/documents/polls/$(week)/votes/$(request.auth.uid); }
+      function counts() { return resource == null ? {} : resource.data.counts; }
+      function total() { return resource == null ? 0 : resource.data.total; }
+      function tallyOk() {
+        let choice = getAfter(voteRef()).data.choice;
+        return week == openWeek() && !exists(voteRef()) && existsAfter(voteRef())
+          && request.resource.data.keys().hasOnly(['counts', 'total'])
+          && request.resource.data.counts.diff(counts()).affectedKeys().hasOnly([choice])
+          && request.resource.data.counts[choice] == counts().get(choice, 0) + 1
+          && request.resource.data.total == total() + 1;
+      }
+      allow read: if true;
+      allow create, update: if signedIn() && tallyOk();
+      match /votes/{uid} {
+        allow read: if isSelf(uid);
+        allow create: if isSelf(uid) && week == openWeek()
+          && request.resource.data.keys().hasOnly(['choice', 'at'])
+          && request.resource.data.choice in ${JSON.stringify(PLAYERS.map((p) => p.id))}
+          && getAfter(/databases/$(database)/documents/polls/$(week)).data.total
+             == (exists(/databases/$(database)/documents/polls/$(week)) ? get(/databases/$(database)/documents/polls/$(week)).data.total : 0) + 1;
+      }
     }
     // Captains for draft-league teams: private to the player (and the admin, to score them).
     match /draftTeams/{id} {

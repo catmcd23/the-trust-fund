@@ -5,6 +5,7 @@ import {
   canCallBanishment, replacementsLeft, captainFor, captainCarried, weekRecap, seasonBench, castPointsByEpisode, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
+import { pollFor, pollOptions, pollAnswer } from './polls.js';
 import {
   isDraft, DRAFT_MAX, DRAFT_MIN, PICK_HOURS, DEFAULT_PICK_HOURS, totalPicks, turnFor, neededTiers, available,
   startDraft, applyPick, autoChoice, draftRosterAt, swapsLeft, draftSwapOptions, addDraftSwap, draftTeamFor,
@@ -68,6 +69,7 @@ async function refresh() {
     uid ? s.isAdmin(uid) : false,
   ]);
   Object.assign(S, { profile, team, results, board, leagues, admin });
+  await loadPolls().catch((e) => console.error('Reading the poll', e));
   // Draft leagues you're in: your private captains there, and their standings.
   const drafts = (leagues || []).filter((l) => isDraft(l) && l.draft?.status === 'done');
   const extra = await Promise.all(drafts.map((l) => Promise.all([
@@ -450,6 +452,72 @@ function playerView(uid) {
 const ownPct = (id) => (S.board.teamCount ? Math.round(((S.board.ownership?.[id] || 0) / S.board.teamCount) * 100) : 0);
 
 // One cast member: points by episode, how they rank in their tier, and how many teams picked them.
+// ---- Weekly poll ----
+async function loadPolls() {
+  const cur = openWeek(now())?.week ?? null;
+  const last = loggedEpisodes(S.results).at(-1);
+  const prev = last ? weekOfEpisode(last) : null;
+  const weeks = [...new Set([cur, prev].filter(Boolean))];
+  const uid = S.user?.uid;
+  const got = await Promise.all(weeks.map((w) => Promise.all([S.store.getPoll(w), uid ? S.store.getMyVote(w, uid) : null])));
+  S.polls = Object.fromEntries(weeks.map((w, i) => [w, { tally: got[i][0], mine: got[i][1] }]));
+  S.pollWeeks = { cur, prev: prev !== cur ? prev : null };
+}
+
+function pollBars(poll, data, answer, limit = 6) {
+  const total = data.tally.total || 0;
+  const rows = Object.entries(data.tally.counts || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  // Always show your pick and any right answer, even if they're outside the top few.
+  const keep = new Set([...rows.slice(0, limit).map(([id]) => id), data.mine, ...(answer || [])].filter(Boolean));
+  return rows.filter(([id]) => keep.has(id)).map(([id, n]) => {
+    const pct = total ? Math.round((n / total) * 100) : 0;
+    const right = answer?.includes(id);
+    return `<div class="pollrow ${id === data.mine ? 'mine' : ''} ${right ? 'right' : ''}">
+      <i style="width:${Math.max(pct, 2)}%"></i>
+      <span><b>${esc(nameOf(id))}</b>${id === data.mine ? ' · your pick' : ''}${right ? ' ✓' : ''}</span><b>${pct}%</b></div>`;
+  }).join('') + `<span class="sub" style="font-size:12px">${total.toLocaleString()} vote${total === 1 ? '' : 's'}</span>`;
+}
+
+function pollCard() {
+  if (!S.polls) return '';
+  let out = '';
+  const { cur, prev } = S.pollWeeks || {};
+  if (cur && S.polls[cur]) {
+    const poll = pollFor(cur);
+    const data = S.polls[cur];
+    const voted = !!data.mine;
+    const opts = pollOptions(poll, S.results);
+    out += `<section class="card stack poll">
+      <div class="row"><span class="tierlabel">Poll of the week</span><span class="meta">closes ${esc(fmt(poll.closesAt))}</span></div>
+      <h2 style="margin:0">${esc(poll.text)}</h2>
+      ${voted ? pollBars(poll, data, null)
+        : S.user ? `<div class="row" style="gap:8px"><select id="poll-pick" aria-label="Your answer" style="flex:1;min-width:0"><option value="">Pick someone</option>${opts.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+            <button class="btn primary" style="flex:none" data-action="poll-vote" data-id="${cur}">Vote</button></div>
+            <span class="sub" style="font-size:12px">One vote. See what everyone else said once you've voted. Just for fun, no points.</span>`
+        : `<a class="btn block" href="#/join">Sign in to vote</a>`}
+    </section>`;
+  }
+  if (prev && S.polls[prev] && S.polls[prev].tally.total) {
+    const poll = pollFor(prev);
+    const data = S.polls[prev];
+    const answer = pollAnswer(poll, S.results);
+    let verdict = '';
+    if (answer?.length) {
+      const pct = Math.round((answer.reduce((a, id) => a + (data.tally.counts?.[id] || 0), 0) / data.tally.total) * 100);
+      verdict = `<b>${pct}% called it: ${answer.map((id) => esc(nameOf(id))).join(' and ')}.</b>${data.mine ? (answer.includes(data.mine) ? ' You got it right.' : ` You said ${esc(nameOf(data.mine))}.`) : ''}`;
+    } else if (poll.reveal === 'murdered' || poll.reveal === 'shield') {
+      verdict = `Nobody was ${poll.reveal === 'shield' ? 'given a shield' : 'murdered'} that week.`;
+    }
+    out += `<section class="card stack poll">
+      <div class="row"><span class="tierlabel">Last week's poll</span><span class="meta">week ${prev}</span></div>
+      <b>${esc(poll.text)}</b>
+      ${verdict ? `<span>${verdict}</span>` : ''}
+      ${pollBars(poll, data, answer, 3)}
+    </section>`;
+  }
+  return out;
+}
+
 function castPlayerView(id) {
   const p = playerById[id];
   if (!p) return castleView();
@@ -528,6 +596,7 @@ function castleView() {
         </div>
         <div class="castle-next">${open ? `Next episode <b>${esc(fmt(open.airAt))}</b> · ` : ''}<a href="https://www.peacocktv.com/" target="_blank" rel="noopener">Watch on Peacock</a></div>
       </section>
+      ${pollCard()}
 
       <div class="row" style="align-items:baseline;margin-top:8px"><h2>Cast scoreboard</h2><span class="meta">points they've earned</span></div>
       <div class="chips">
@@ -977,6 +1046,7 @@ function teamView() {
       ${banner}
       ${S.joinLeague ? joinCard() : ''}
       ${callCard}
+      ${pollCard()}
       <div class="row"><h2>Your five</h2><span class="meta">${replacementsLeft(t)} of ${MAX_REPLACEMENTS} replacements left</span></div>
       ${cards}
       ${formerPts ? `<p class="sub">Plus ${formerPts} pts from players you've replaced.</p>` : ''}
@@ -1430,6 +1500,15 @@ app.addEventListener('click', (e) => {
         history.replaceState(null, '', location.pathname + '#/leagues');
         await refresh();
         S.tab = id;
+      });
+    }
+    case 'poll-vote': {
+      const choice = document.getElementById('poll-pick')?.value;
+      if (!choice) { S.msg = 'Pick someone first.'; return render(); }
+      const wk = Number(id);
+      return act(async () => {
+        await S.store.vote(wk, S.user.uid, choice);
+        await loadPolls();
       });
     }
     case 'delete-league': {
