@@ -5,12 +5,16 @@ import {
   canCallBanishment, replacementsLeft, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
+import {
+  isDraft, DRAFT_MAX, DRAFT_MIN, PICK_HOURS, DEFAULT_PICK_HOURS, totalPicks, turnFor, neededTiers, available,
+  startDraft, applyPick, autoChoice, draftRosterAt, swapsLeft, draftSwapOptions, addDraftSwap, draftTeamFor,
+} from './draft.js';
 
 const app = document.getElementById('app');
 const S = {
   store: null, user: null, profile: null, team: null, board: { rows: [] }, leagues: [], admin: false,
   results: { episodes: {}, season: {} },
-  draft: null, tab: 'all', friends: {}, castFilter: 'all', rulesTab: 'game', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
+  draft: null, tab: 'all', friends: {}, draftCaps: {}, leagueBoards: {}, teamCtx: 'classic', draftTier: null, draftConfirm: null, castFilter: 'all', rulesTab: 'game', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
 };
 
 // ---- Helpers -------------------------------------------------------------
@@ -63,6 +67,13 @@ async function refresh() {
     uid ? s.isAdmin(uid) : false,
   ]);
   Object.assign(S, { profile, team, results, board, leagues, admin });
+  // Draft leagues you're in: your private captains there, and their standings.
+  const drafts = (leagues || []).filter((l) => isDraft(l) && l.draft?.status === 'done');
+  const extra = await Promise.all(drafts.map((l) => Promise.all([
+    step('Reading your draft team', s.getDraftCaptains(l.id, uid)),
+    s.getLeagueBoard(l.id).catch(() => null),
+  ])));
+  drafts.forEach((l, i) => { S.draftCaps[l.id] = extra[i][0]; S.leagueBoards[l.id] = extra[i][1]; });
   const id = joinId();
   S.joinLeague = id && uid ? await s.getLeague(id) : null;
 }
@@ -72,6 +83,12 @@ async function acceptInvite() {
   const l = S.joinLeague;
   if (!S.user || !l || !S.profile?.ageConfirmedAt) return;
   if (!l.members?.includes(S.user.uid)) {
+    if (isDraft(l) && (l.draft?.status !== 'waiting' || l.members.length >= DRAFT_MAX)) {
+      S.msg = l.draft?.status !== 'waiting' ? `“${l.name}” has already started its draft, so it can't take new players.` : `“${l.name}” is full: draft leagues hold ${DRAFT_MAX} players.`;
+      S.joinLeague = null;
+      history.replaceState(null, '', location.pathname + (location.search.includes('demo') ? '?demo' : '') + (S.team ? '#/leagues' : '#/pick'));
+      return;
+    }
     await S.store.joinLeague(l.id, S.user.uid, myName());
     S.justJoined = l.name;
   }
@@ -519,7 +536,181 @@ setInterval(tickCountdowns, 30000);
 const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone;
 const a2hsDismissed = () => { try { return localStorage.getItem('tf-a2hs') === '1'; } catch { return true; } };
 
+// ---- Draft leagues -------------------------------------------------------
+const leagueName = (l, uid) => (uid === S.user?.uid ? 'You' : l.names?.[uid] || 'Player');
+const deadlineIso = (ms) => new Date(ms).toISOString();
+const countdownBox = (iso, label) => {
+  const [d, h, m] = countdownParts(iso);
+  return `<div data-deadline="${iso}"><div style="font-size:13px;font-weight:700">${label}</div>
+    <div class="cd"><div><b data-d>${d}</b><span>days</span></div><div><b data-h>${String(h).padStart(2, '0')}</b><span>hours</span></div><div><b data-m>${String(m).padStart(2, '0')}</b><span>min</span></div></div></div>`;
+};
+
+// Anyone in the league who opens the draft makes overdue auto-picks, one pick per save.
+const catching = {};
+async function catchUpDraft(l, demoBot = false) {
+  const d = l.draft;
+  if (catching[l.id] === d.pickNo) return;
+  catching[l.id] = d.pickNo;
+  try {
+    // One auto-pick per save (the database rules allow one pick at a time).
+    const ok = await S.store.draftTransaction(l.id, d.pickNo, (cur) => {
+      if (cur.status !== 'drafting') return null;
+      if (!demoBot && !(now().getTime() > cur.turnEndsAt || isLocked(now()))) return null;
+      return applyPick(cur, cur.turnUid, autoChoice(cur, cur.turnUid), now().getTime(), true).draft || null;
+    });
+    if (ok) { await refresh(); render(); }
+  } catch (e) { console.error(e); }
+}
+
+function draftBoardGrid(l, label = 'The board') {
+  const order = l.draft.order || l.members;
+  const ep = nextEpisode(now()) ?? FINALE_EPISODE;
+  const status = castStatus(S.results);
+  return `<h2 style="margin-top:4px">${label}</h2>
+    <div class="dgrid" style="grid-template-columns:72px repeat(${TIERS.length}, minmax(0, 1fr))">
+      <span></span>${TIERS.map((t) => `<span class="dh">T${t.id}</span>`).join('')}
+      ${order.map((uid) => {
+        const roster = l.draft.status === 'done' ? draftRosterAt(l, uid, ep) : (l.draft.teams?.[uid] || {});
+        return `<span class="dname ${uid === S.user.uid ? 'me' : ''}">${esc(leagueName(l, uid))}</span>` + TIERS.map((t) => {
+          const id = roster[t.id];
+          const out = id && isOutBefore(status, id, ep);
+          return `<span class="dcell ${id ? '' : 'empty'} ${out ? 'out' : ''}" style="${id ? tierColors[t.id - 1] : ''}">${id ? esc(nameOf(id).split(' ')[0]) : ''}</span>`;
+        }).join('');
+      }).join('')}
+    </div>`;
+}
+
+function draftLeagueBody(l) {
+  const d = l.draft || {};
+  const owner = l.ownerUid === S.user.uid;
+  const n = l.members.length;
+  const head = `<div class="card stack">
+    <div class="row"><h2>${esc(l.name)}</h2><span class="meta">Draft league · ${d.status === 'waiting' ? `${n} of ${DRAFT_MAX}` : `${n} players`}</span></div>
+    ${d.status === 'waiting' && n < DRAFT_MAX ? `<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+      <button class="btn primary" data-action="copy-invite" data-id="${esc(l.id)}">Copy invite link</button>
+      <button class="btn" data-action="share" data-id="${esc(l.id)}">Share</button></div>` : ''}
+  </div>`;
+
+  if (d.status === 'waiting') {
+    const locked = isLocked(now());
+    return `${head}
+      <div class="card stack">
+        <h2>Who's drafting</h2>
+        ${l.members.map((uid, i) => `<div class="row"><span>${i + 1}. <b>${esc(leagueName(l, uid))}</b>${uid === l.ownerUid ? ' <span class="cell-sub">(started the league)</span>' : ''}</span></div>`).join('')}
+        ${n < DRAFT_MAX ? `<span class="sub">Room for ${DRAFT_MAX - n} more. Send the invite link.</span>` : ''}
+      </div>
+      <div class="banner"><b>How the draft works:</b> the order is random, then it snakes (1-2-3-4, 4-3-2-1…). Each pick is one player from a tier you still need, and nobody in the league can pick the same player. You get <b>${d.pickHours || DEFAULT_PICK_HOURS} hour${(d.pickHours || DEFAULT_PICK_HOURS) > 1 ? 's' : ''}</b> per pick, then the best available player is auto-picked. It all has to finish before ${esc(fmt(SEASON.lockAt))}.</div>
+      ${owner ? `<div class="card stack">
+        <label class="field" for="dh">Time per pick
+          <select id="dh" data-action="draft-hours">${PICK_HOURS.map((h) => `<option value="${h}" ${h === (d.pickHours || DEFAULT_PICK_HOURS) ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
+        <button class="btn primary big block" data-action="draft-start" data-id="${esc(l.id)}" ${n < DRAFT_MIN || locked ? 'disabled' : ''}>Start the draft</button>
+        <span class="sub" style="font-size:12px">${locked ? 'The premiere has started, so this league can no longer draft.' : n < DRAFT_MIN ? `You need at least ${DRAFT_MIN} players. Invite a friend.` : 'Once it starts, nobody new can join.'}</span>
+        ${DEMO && n < DRAFT_MAX ? '<button class="btn link" data-action="draft-demo-friends">Demo: add two pretend friends</button>' : ''}
+      </div>` : `<div class="card">Waiting for <b>${esc(leagueName(l, l.ownerUid))}</b> to start the draft.</div>`}`;
+  }
+
+  if (d.status === 'drafting') {
+    if (now().getTime() > d.turnEndsAt || isLocked(now())) setTimeout(() => catchUpDraft(l), 0);
+    else if (DEMO && ['demo-maya', 'demo-dev'].includes(d.turnUid)) setTimeout(() => catchUpDraft(l, true), 1200);
+    const mine = d.turnUid === S.user.uid;
+    const need = neededTiers(d, S.user.uid);
+    if (!need.includes(S.draftTier)) S.draftTier = need[0] ?? null;
+    const round = Math.floor(d.pickNo / d.order.length) + 1;
+    let picker = '';
+    if (mine && S.draftTier) {
+      const opts = available(d, S.draftTier);
+      picker = `<div class="tiers" style="grid-template-columns:repeat(${need.length}, minmax(0, 1fr))">${need.map((t) => `<button class="tier ${t === S.draftTier ? 'active' : ''}" data-action="draft-tier" data-id="${t}"><b>T${t}</b><span>${esc(tierById[t].name)}</span></button>`).join('')}</div>
+        <p class="banner" style="margin:0">${esc(tierById[S.draftTier].blurb)}</p>
+        ${S.draftConfirm ? `<div class="card gold stack"><b>Draft ${esc(nameOf(S.draftConfirm))}?</b><span class="sub">Picks are final.</span>
+          <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button class="btn primary" data-action="draft-pick" data-id="${esc(S.draftConfirm)}">Draft them</button><button class="btn" data-action="draft-cancel">Back</button></div></div>` : ''}
+        <div class="stack">${opts.map((p) => `<button class="player" data-action="draft-choose" data-id="${p.id}" aria-pressed="${S.draftConfirm === p.id}"><span><span class="name">${esc(p.name)}</span><br><span class="known">${esc(p.knownFor)}</span></span></button>`).join('')}</div>`;
+    }
+    return `${head}
+      <section class="countdown">
+        ${mine ? '<div style="font-family:var(--display);font-weight:800;font-size:26px;margin-bottom:4px">Your pick!</div>' : `<div style="font-size:15px;margin-bottom:4px">Waiting on <b>${esc(leagueName(l, d.turnUid))}</b></div>`}
+        ${countdownBox(deadlineIso(d.turnEndsAt), mine ? 'Auto-pick in' : 'They get auto-picked in')}
+        <div style="font-size:13px">Pick ${d.pickNo + 1} of ${totalPicks(d)} · round ${round} of ${TIERS.length}</div>
+      </section>
+      <div class="chips">${d.order.map((uid, i) => `<span class="chip" aria-pressed="${uid === d.turnUid}">${i + 1}. ${esc(leagueName(l, uid))}</span>`).join('')}</div>
+      ${picker}
+      ${draftBoardGrid(l)}
+      ${d.log?.length ? `<h2>Latest picks</h2><div class="card stack" style="font-size:14px">${d.log.slice(-6).reverse().map((x) => `<span><b>${esc(leagueName(l, x.uid))}</b> drafted ${esc(nameOf(x.id))}${x.auto ? ' <span class="cell-sub">(auto-pick)</span>' : ''}</span>`).join('')}</div>` : ''}`;
+  }
+
+  // Draft finished: standings and the board.
+  const lb = S.leagueBoards[l.id];
+  const started = !!lb?.afterEpisode;
+  const rows = started ? lb.rows : rerank(l.draft.order.map((uid) => ({ uid, name: leagueName(l, uid) === 'You' ? (l.names?.[uid] || 'You') : leagueName(l, uid), total: 0, week: 0, correctWinner: false, alive: null, prevRank: null })));
+  return `${head}
+    <div class="banner row"><span>The draft is done. Set your draft team's captain each week.</span><button class="btn primary" style="flex:none" data-action="team-ctx" data-id="${esc(l.id)}">My draft team</button></div>
+    ${started ? podium(rows) + honours(rows) : ''}
+    ${leaderboard(rows, started ? 'Standings' : 'Members · points start after the premiere').replace(/href="#\/player\/[^"]*"/g, '').replace(/<p class="sub" style="font-size:12px">[^<]*<\/p>/, '<p class="sub" style="font-size:12px">Everyone\'s draft five is on the board below.</p>')}
+    ${draftBoardGrid(l, 'Draft teams')}`;
+}
+
+function draftTeamView(l) {
+  const uid = S.user.uid;
+  const team = draftTeamFor(l, uid, { captains: S.draftCaps[l.id] || {}, classic: S.team });
+  const score = scoreTeam(team, S.results);
+  const n = now();
+  const status = castStatus(S.results);
+  const ep = nextEpisode(n) ?? FINALE_EPISODE;
+  const week = openWeek(n);
+  const roster = draftRosterAt(l, uid, ep);
+  const captain = week ? team.captains?.[week.week] : null;
+  const row = (S.leagueBoards[l.id]?.rows || []).find((r) => r.uid === uid);
+  const cards = TIERS.map((tier) => {
+    const id = roster[tier.id];
+    const st = status[id] || {};
+    const out = id && (isOutBefore(status, id, ep) || (st.outEp !== null && !week));
+    const isCap = captain === id;
+    const capBtn = !out && week ? `<button class="cap" data-action="draft-captain" data-id="${id}" aria-pressed="${isCap}" aria-label="${isCap ? esc(nameOf(id)) + ' is captain' : 'Make ' + esc(nameOf(id)) + ' captain'}">C</button>` : '';
+    let replace = '';
+    if (out && week) {
+      if (swapsLeft(l, uid) === 0) replace = `<p class="sub" style="margin:10px 0 0">Empty chair: you've used all ${MAX_REPLACEMENTS} replacements in this league.</p>`;
+      else if (S.replacingTier === tier.id) {
+        const opts = draftSwapOptions(l, uid, tier.id, S.results, n);
+        replace = `<div class="stack" style="margin-top:10px">${opts.map((p) => `<button class="player" data-action="draft-replace" data-tier="${tier.id}" data-id="${p.id}"><span><span class="name">${esc(p.name)}</span><br><span class="known">Nobody in ${esc(l.name)} has them</span></span></button>`).join('') || '<p class="sub">No one is left in this tier who isn\'t already on a team.</p>'}
+          <button class="btn block" data-action="replace-cancel">Cancel</button></div>`;
+      } else replace = `<button class="btn outline-gold block" style="margin-top:10px" data-action="replace-open" data-tier="${tier.id}">Pick a ${esc(tier.name.toLowerCase())} replacement (${swapsLeft(l, uid)} left)</button>`;
+    }
+    return `<div class="card ${isCap ? 'gold' : out ? 'dashed' : ''}"><div class="row">
+      <div class="stack" style="gap:3px;min-width:0"><span class="tierlabel">Tier ${tier.id} · ${esc(tier.name)}</span><b>${esc(nameOf(id))}</b>
+        <span>${statusPill(id, out ? st.outEp : null, st.how, lastShield(id))}</span></div>
+      <div class="row" style="flex:none"><div class="pts"><b>${score.byPlayer[id] || 0}</b><small>pts</small></div>${capBtn}</div>
+    </div>${replace}</div>`;
+  }).join('');
+  return layout({
+    title: 'My team',
+    meta: loggedEpisodes(S.results).length ? `After episode ${loggedEpisodes(S.results).at(-1)}` : SEASON.label,
+    body: `
+      ${teamSwitcher()}
+      <section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
+        <div class="inner">
+          <div><div class="label">${esc(l.name)} · draft team</div><div class="big">${score.total}</div>${row?.week ? `<div class="note" style="color:#A6E8C8;font-weight:700">+${row.week} this week</div>` : ''}</div>
+          <div style="text-align:right"><div class="label">In ${esc(l.name)}</div><div class="mid">${row?.rank ? ordinal(row.rank) : '—'}</div></div>
+        </div></section>
+      ${week ? `<section class="countdown">${countdownBox(week.airAt, `${week.episodes.length > 1 ? 'Episodes ' + week.episodes.join(' & ') : 'Episode ' + week.episodes[0]} locks in`)}
+        <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b></div></section>` : ''}
+      <div class="banner">Your banishment calls and Traitor guesses from your main team count here too.</div>
+      <div class="row"><h2>Your draft five</h2><span class="meta">${swapsLeft(l, uid)} of ${MAX_REPLACEMENTS} replacements left</span></div>
+      ${cards}
+      <a class="btn block" href="#/leagues" data-action="tab-league" data-id="${esc(l.id)}">See ${esc(l.name)} standings</a>`,
+  });
+}
+
+function teamSwitcher() {
+  const drafts = S.leagues.filter((l) => isDraft(l) && l.draft?.status === 'done' && l.members.includes(S.user.uid));
+  if (!drafts.length) return '';
+  return `<div class="tabs" role="tablist" aria-label="Your teams">
+    <button role="tab" aria-selected="${S.teamCtx === 'classic'}" data-action="team-ctx" data-id="classic">Main team</button>
+    ${drafts.map((l) => `<button role="tab" aria-selected="${S.teamCtx === l.id}" data-action="team-ctx" data-id="${esc(l.id)}">${esc(l.name)}</button>`).join('')}
+  </div>`;
+}
+
 function teamView() {
+  const ctxLeague = S.teamCtx !== 'classic' && S.leagues.find((l) => l.id === S.teamCtx && isDraft(l) && l.draft?.status === 'done');
+  if (ctxLeague) return draftTeamView(ctxLeague);
   const t = S.team;
   const n = now();
   const me = { score: scoreTeam(t, S.results), rank: myRow()?.rank ?? '—' };
@@ -632,6 +823,7 @@ function teamView() {
     title: 'My team',
     meta: lastEp ? `After episode ${lastEp}` : SEASON.label,
     body: `
+      ${teamSwitcher()}
       <section class="hero-card oak">
         <div class="tapestry" style="height:12px"></div>
         <div class="inner">
@@ -791,6 +983,8 @@ function leaguesView() {
       ? `${podium(S.board.rows || [])}${honours(S.board.rows || [])}${leaderboard(S.board.rows || [], `Everyone · ${plural(S.board.rows.length, 'team')}`)}`
       : `<div class="card stack"><b>Standings start after the premiere.</b>
           <span class="sub">Episodes 1 and 2 air ${esc(fmt(SEASON.lockAt))}. Until then, start a league and get your group chat in.</span></div>`;
+  } else if (isDraft(league)) {
+    body = draftLeagueBody(league);
   } else {
     const byUid = Object.fromEntries((S.board.rows || []).map((r) => [r.uid, r]));
     const rows = rerank(league.members.map((uid) => byUid[uid] ||
@@ -830,6 +1024,14 @@ function createForm(featured) {
     ${featured ? '' : '<h2>Start a private league</h2><span class="sub">Name it, then send the invite link to your friends.</span>'}
     <label class="field" for="lname">League name
       <input id="lname" name="name" type="text" maxlength="40" placeholder="e.g. Castle Crew" required ${featured ? 'autofocus' : ''}></label>
+    <fieldset class="modes"><legend>League type</legend>
+      <label class="mode"><input type="radio" name="mode" value="classic" checked>
+        <span><b>Classic</b><small>Any size. Everyone uses their main team, and players can be shared.</small></span></label>
+      <label class="mode"><input type="radio" name="mode" value="draft">
+        <span><b>Draft league</b><small>${DRAFT_MIN}–${DRAFT_MAX} friends take turns picking. Nobody shares a player. Separate draft teams.</small></span></label>
+    </fieldset>
+    <label class="field draft-only" for="lhours">Time per pick
+      <select id="lhours" name="hours">${PICK_HOURS.map((h) => `<option value="${h}" ${h === DEFAULT_PICK_HOURS ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
     <button class="btn ${featured ? 'primary' : 'outline-gold'} block" type="submit">Create league</button>
   </form>`;
 }
@@ -881,6 +1083,7 @@ function rulesView() {
         <p>No negative points. Your captain doubles their own points, not bonus calls. Ties are broken by your "who wins the season" call.</p>
         <h2>Leagues</h2>
         <p>Everyone is on the main leaderboard. Start a private league and share the invite link. Your one team counts in every league you join.</p>
+        <p><b>Draft leagues</b> are for ${DRAFT_MIN}–${DRAFT_MAX} friends who want their own players. You take turns picking in a snake order (1-2-3-4, then 4-3-2-1), one player per tier, and nobody in the league can have the same player. Each pick has a time limit, then the best player left is picked for you. The draft has to finish before the premiere. Your draft team is separate from your main team and has its own captains and ${MAX_REPLACEMENTS} replacements (only players nobody in that league has). Your banishment calls, Traitor guesses and winner call come from your main team.</p>
         <h2>The fine print</h2>
         <p>${DISCLAIMER} <a href="privacy.html">Privacy policy</a>.</p>
       </div>
@@ -902,6 +1105,11 @@ app.addEventListener('input', (e) => {
 });
 
 app.addEventListener('change', (e) => {
+  if (e.target.dataset.action === 'draft-hours') {
+    const l = S.leagues.find((x) => x.id === S.tab);
+    const pickHours = Number(e.target.value);
+    return act(async () => { await S.store.setDraft(l.id, { ...l.draft, pickHours }); await refresh(); });
+  }
   if (e.target.dataset.action !== 'banish-call') return;
   const id = e.target.value;
   const n = now();
@@ -920,10 +1128,13 @@ app.addEventListener('submit', (e) => {
   const form = e.target.closest('form[data-action="create-league"]');
   if (!form) return;
   e.preventDefault();
-  const name = new FormData(form).get('name').toString().trim();
+  const fd = new FormData(form);
+  const name = fd.get('name').toString().trim();
   if (!name) return;
+  const mode = fd.get('mode') === 'draft' ? 'draft' : 'classic';
+  if (mode === 'draft' && isLocked(now())) { S.msg = 'Draft leagues have to draft before the premiere.'; return render(); }
   act(async () => {
-    const id = await S.store.createLeague(S.user.uid, name, myName());
+    const id = await S.store.createLeague(S.user.uid, name, myName(), mode, Number(fd.get('hours')) || DEFAULT_PICK_HOURS);
     await refresh();
     S.tab = id;
     S.creating = false;
@@ -1039,13 +1250,16 @@ app.addEventListener('click', (e) => {
     }
     case 'tab':
       S.tab = id; S.tabChosen = true; S.creating = false; return render();
-    case 'join':
+    case 'join': {
+      const jl = S.joinLeague || S.leagues.find((x) => x.id === id);
+      if (isDraft(jl) && (jl.draft?.status !== 'waiting' || jl.members.length >= DRAFT_MAX)) { S.msg = 'This draft league is full or has already drafted.'; return render(); }
       return act(async () => {
         await S.store.joinLeague(id, S.user.uid, myName());
         history.replaceState(null, '', location.pathname + '#/leagues');
         await refresh();
         S.tab = id;
       });
+    }
     case 'leave':
       if (!confirm('Leave this league? You can rejoin with the invite link.')) return;
       return act(async () => { await S.store.leaveLeague(id, S.user.uid); S.tab = 'all'; await refresh(); });
@@ -1063,6 +1277,57 @@ app.addEventListener('click', (e) => {
     }
     case 'demo-reset':
       return S.store.reset?.();
+
+    // ---- Draft leagues ----
+    case 'team-ctx':
+      S.teamCtx = id; S.replacingTier = null;
+      if (route() !== 'team') location.hash = '#/team';
+      return render();
+    case 'tab-league':
+      S.tab = id; S.tabChosen = true; return;
+    case 'draft-demo-friends':
+      return act(async () => { await S.store.addDemoMembers(S.tab); await refresh(); });
+    case 'draft-start': {
+      const l = S.leagues.find((x) => x.id === id);
+      const res = startDraft(l, n.getTime());
+      if (res.error) { S.msg = res.error; return render(); }
+      return act(async () => { await S.store.setDraft(id, res.draft); await refresh(); });
+    }
+    case 'draft-tier':
+      S.draftTier = Number(id); S.draftConfirm = null; return render();
+    case 'draft-choose':
+      S.draftConfirm = id; window.scrollTo({ top: 0, behavior: 'smooth' }); return render();
+    case 'draft-cancel':
+      S.draftConfirm = null; return render();
+    case 'draft-pick': {
+      const l = S.leagues.find((x) => x.id === S.tab);
+      const res = applyPick(l.draft, S.user.uid, id, n.getTime());
+      if (res.error) { S.msg = res.error; return render(); }
+      return act(async () => {
+        const ok = await S.store.draftTransaction(l.id, l.draft.pickNo, (cur) => applyPick(cur, S.user.uid, id, now().getTime()).draft || null);
+        if (!ok) S.msg = 'The draft moved on before your pick saved. Take another look.';
+        S.draftConfirm = null; S.draftTier = null;
+        await refresh();
+      });
+    }
+    case 'draft-captain': {
+      const l = S.leagues.find((x) => x.id === S.teamCtx);
+      const w = openWeek(n);
+      if (!w) { S.msg = 'The season is over.'; return render(); }
+      if (!Object.values(draftRosterAt(l, S.user.uid, w.episodes[0])).includes(id)) { S.msg = 'That player is not on your draft team this week.'; return render(); }
+      if (isOutBefore(castStatus(S.results), id, w.episodes[0])) { S.msg = 'That player is out of the game.'; return render(); }
+      return act(async () => {
+        const captains = { ...(S.draftCaps[l.id] || {}), [w.week]: id };
+        await S.store.saveDraftCaptains(l.id, S.user.uid, captains);
+        S.draftCaps[l.id] = captains;
+      });
+    }
+    case 'draft-replace': {
+      const l = S.leagues.find((x) => x.id === S.teamCtx);
+      const res = addDraftSwap(l, S.user.uid, tier, id, S.results, n);
+      if (res.error) { S.msg = res.error; return render(); }
+      return act(async () => { await S.store.setSwaps(l.id, res.swaps); S.replacingTier = null; await refresh(); });
+    }
   }
 });
 

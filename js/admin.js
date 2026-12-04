@@ -4,6 +4,7 @@
 
 import { PLAYERS, WEEKS, FINALE_EPISODE, playerById } from './data.js';
 import { castStatus, loggedEpisodes, buildLeaderboard, buildPublicTeams } from './scoring.js';
+import { buildLeagueBoard } from './draft.js';
 import { getStore, DEMO, now } from './store.js';
 
 const root = document.getElementById('admin');
@@ -88,6 +89,13 @@ async function rebuildLeaderboard() {
   const board = buildLeaderboard(teams, S.results, now().toISOString());
   await S.store.saveLeaderboard(board);
   await S.store.savePublicTeams(buildPublicTeams(teams, S.results, board, now().toISOString()));
+  // Draft leagues get their own standings.
+  const byUid = Object.fromEntries(teams.map((t) => [t.uid, t]));
+  for (const l of await S.store.listDraftLeagues()) {
+    if (l.draft?.status !== 'done') continue;
+    const lb = buildLeagueBoard(l, await S.store.listDraftCaptains(l.id), byUid, S.results, now().toISOString());
+    if (lb) await S.store.saveLeagueBoard(l.id, lb);
+  }
   return teams.length;
 }
 

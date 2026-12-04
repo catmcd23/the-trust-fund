@@ -22,6 +22,8 @@ An unofficial fan project, not affiliated with Peacock, NBCUniversal or the show
 
 No negative points. The captain doubles their own points, not bonus calls. Everyone is on the main leaderboard. Anyone can start a private league with an invite link. Each fan has one team that counts in every league.
 
+**Draft leagues** (optional, 2–4 friends): a snake draft where nobody shares a player. One pick per tier, random order that snakes back (1-2-3-4, 4-3-2-1), a pick timer the league owner chooses (1, 4, 8 or 12 hours), then the best player left is auto-picked. The draft must finish before the premiere (anything left is auto-picked at lock). Each person gets a separate draft team with its own captains and 3 replacements, from players nobody in that league has. Banishment calls, Traitor guesses and the winner call come from the main team. Standings are for that league only.
+
 ## Try it now (demo mode)
 
 Run a local copy in demo mode: no sign-in, everything is saved in your browser, nothing touches the real database.
@@ -45,6 +47,8 @@ Open http://localhost:8000/?demo. Useful in demo mode:
 | `privacy.html` | Privacy policy. **Fill in the two [BRACKETED] placeholders before launch.** |
 | `js/data.js` | Cast, tiers and episode schedule. Edit this to move players between tiers. |
 | `js/scoring.js` | All game rules and scoring, with no UI. |
+| `js/draft.js` | Draft league rules: snake order, picks, auto-picks, replacements, standings |
+| `.github/workflows/draft-tick.yml`, `scripts/draft-tick.js` | Every 30 minutes until the premiere: makes overdue auto-picks so drafts keep moving even if nobody opens the app |
 | `.github/workflows/results.yml`, `scripts/auto-results.js` | Automatic results job (see below) |
 | `js/store.js` | Firebase backend, plus the demo backend |
 | `js/firebase-config.js` | Paste your Firebase config here |
@@ -72,7 +76,9 @@ No build step: plain HTML, CSS and JavaScript modules.
 |---|---|---|
 | `publicTeams/{uid}` | Signed-in players | Admin: rebuilt with the leaderboard once teams lock. A team's five, aired captains and calls, bonus results. Never the upcoming week. |
 | `teams/{uid}` | Only that player (and the admin) | That player. Picks lock at the premiere; only the current week's captain can change. |
-| `leagues/{id}` | Signed-in players | Owner creates; anyone can add or remove only themselves |
+| `leagues/{id}` | Signed-in players | Owner creates; anyone can add or remove only themselves. Draft leagues: max 4, closed once the draft starts; the owner starts it; a pick is only allowed on your turn (or by anyone once the turn's time runs out), one player at a time. |
+| `draftTeams/{leagueId_uid}` | That player (and the admin) | That player: draft-team captains, current week only |
+| `leagueBoards/{leagueId}` | Signed-in players | Admin: draft league standings, rebuilt with the leaderboard |
 | `results/s5` | Everyone | Admin: every episode's results in one document |
 | `leaderboard/s5` | Everyone | Admin: rebuilt automatically each time an episode is saved |
 | `users/{uid}` | That player | That player (18+ confirmation) |

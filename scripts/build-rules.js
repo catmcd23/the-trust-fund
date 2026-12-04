@@ -5,6 +5,7 @@
 import { writeFileSync } from 'node:fs';
 import { SEASON, WEEKS } from '../js/data.js';
 import { MAX_REPLACEMENTS, TRAITOR_GUESSES } from '../js/scoring.js';
+import { DRAFT_MAX, DRAFT_MIN, PICK_HOURS } from '../js/draft.js';
 
 const ms = (iso) => new Date(iso).getTime();
 const openWeek = WEEKS.map((w) => `request.time < timestamp.value(${ms(w.airAt)}) ? '${w.week}'`).join('\n        : ') + "\n        : 'over'";
@@ -89,6 +90,59 @@ service cloud.firestore {
           && request.auth.uid in resource.data.members;
       }
 
+      function isMember() { return request.auth.uid in resource.data.members; }
+      function isDraftLeague() { return resource.data.get('mode', 'classic') == 'draft'; }
+      function takenDiff() { return request.resource.data.draft.taken.diff(resource.data.draft.get('taken', {})); }
+
+      // Anyone signed in can add or remove only themselves, and change only their own name.
+      // Draft leagues hold at most ${DRAFT_MAX} and close to new members once the draft starts.
+      function memberChange() {
+        return changedKeys().hasOnly(['members', 'names'])
+          && names().diff(resource.data.get('names', {})).affectedKeys().hasOnly([request.auth.uid])
+          && myNameOk()
+          && (joining() || leaving() || renaming())
+          && (!isDraftLeague() || renaming() || leaving()
+              || (request.resource.data.members.size() <= ${DRAFT_MAX} && resource.data.draft.status == 'waiting'));
+      }
+      // The owner sets the pick timer and starts the draft (before the premiere, with ${DRAFT_MIN}+ players).
+      function draftSettings() {
+        return isDraftLeague() && changedKeys().hasOnly(['draft'])
+          && request.auth.uid == resource.data.ownerUid
+          && resource.data.draft.status == 'waiting'
+          && (request.resource.data.draft.status == 'waiting'
+              || (request.resource.data.draft.status == 'drafting' && resource.data.members.size() >= ${DRAFT_MIN} && beforeLock()
+                  && request.resource.data.draft.order.toSet() == resource.data.members.toSet()
+                  && request.resource.data.draft.order.size() == resource.data.members.size()
+                  && request.resource.data.draft.pickNo == 0
+                  && request.resource.data.draft.taken.size() == 0));
+      }
+      // A pick: your turn (or anyone's, once the turn's time has run out), exactly one new player.
+      function draftPick() {
+        return isDraftLeague() && changedKeys().hasOnly(['draft']) && isMember()
+          && resource.data.draft.status == 'drafting'
+          && (resource.data.draft.turnUid == request.auth.uid || request.time.toMillis() > resource.data.draft.turnEndsAt)
+          && request.resource.data.draft.pickNo == resource.data.draft.pickNo + 1
+          && request.resource.data.draft.order == resource.data.draft.order
+          && takenDiff().addedKeys().size() == 1
+          && takenDiff().changedKeys().size() == 0
+          && takenDiff().removedKeys().size() == 0
+          // Only the team whose turn it was gets the player, and the next turn gets a fair deadline.
+          && request.resource.data.draft.teams.diff(resource.data.draft.teams).affectedKeys().hasOnly([resource.data.draft.turnUid])
+          && (request.resource.data.draft.status == 'done'
+              || request.resource.data.draft.turnEndsAt <= request.time.toMillis() + ${Math.max(...PICK_HOURS)} * 3600000 + 600000);
+      }
+      // A replacement in a finished draft league: add one, for yourself.
+      function draftSwap() {
+        let before = resource.data.get('swaps', []);
+        let after = request.resource.data.get('swaps', []);
+        return isDraftLeague() && changedKeys().hasOnly(['swaps']) && isMember()
+          && resource.data.draft.status == 'done'
+          && after.size() == before.size() + 1
+          && after.size() <= ${MAX_REPLACEMENTS * DRAFT_MAX}
+          && after.hasAll(before)
+          && after[after.size() - 1].uid == request.auth.uid;
+      }
+
       allow read: if signedIn();
       allow create: if signedIn()
         && request.resource.data.ownerUid == request.auth.uid
@@ -97,13 +151,10 @@ service cloud.firestore {
         && myNameOk()
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 40;
-      // Anyone signed in can add or remove only themselves, and change only their own name.
-      allow update: if signedIn()
-        && changedKeys().hasOnly(['members', 'names'])
-        && names().diff(resource.data.get('names', {})).affectedKeys().hasOnly([request.auth.uid])
-        && myNameOk()
-        && (joining() || leaving() || renaming());
+        && request.resource.data.name.size() <= 40
+        && (request.resource.data.get('mode', 'classic') == 'classic'
+            || (request.resource.data.mode == 'draft' && request.resource.data.draft.status == 'waiting'));
+      allow update: if signedIn() && (memberChange() || draftSettings() || draftPick() || draftSwap());
       allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
     }
 
@@ -116,6 +167,25 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+    // Captains for draft-league teams: private to the player (and the admin, to score them).
+    match /draftTeams/{id} {
+      allow read: if signedIn() && (id.matches('.*_' + request.auth.uid) || isAdmin());
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.leagueId + '_' + request.auth.uid
+        && request.resource.data.get('captains', {}).keys().hasOnly([openWeek()]);
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.leagueId == resource.data.leagueId
+        && captainChanges().hasOnly([openWeek()]);
+    }
+    // Standings for each draft league, built by the admin with the main leaderboard.
+    match /leagueBoards/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
     // Team snapshots other players can see once teams lock: no upcoming captains or calls.
     match /publicTeams/{uid} {
       allow read: if signedIn();

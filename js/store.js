@@ -108,11 +108,46 @@ async function firebaseStore() {
       return s.exists() ? s.data() : null;
     },
 
-    async createLeague(uid, name, myName) {
-      const ref = await F.addDoc(F.collection(db, 'leagues'), {
-        name, ownerUid: uid, members: [uid], names: { [uid]: myName }, createdAt: F.serverTimestamp(),
-      });
+    async createLeague(uid, name, myName, mode = 'classic', pickHours = 8) {
+      const data = { name, ownerUid: uid, members: [uid], names: { [uid]: myName }, createdAt: F.serverTimestamp() };
+      if (mode === 'draft') Object.assign(data, { mode: 'draft', draft: { status: 'waiting', pickHours } });
+      const ref = await F.addDoc(F.collection(db, 'leagues'), data);
       return ref.id;
+    },
+    // ---- Draft leagues ----
+    setDraft: (id, draft) => F.updateDoc(d('leagues', id), { draft }),
+    // Applies a pick only if nobody else picked first (two phones auto-picking at once).
+    async draftTransaction(id, expectPickNo, change) {
+      return F.runTransaction(db, async (tx) => {
+        const ref = d('leagues', id);
+        const snap = await tx.get(ref);
+        const draft = snap.data()?.draft;
+        if (!draft || draft.pickNo !== expectPickNo) return false;
+        const next = change(draft);
+        if (!next) return false;
+        tx.update(ref, { draft: next });
+        return true;
+      });
+    },
+    setSwaps: (id, swaps) => F.updateDoc(d('leagues', id), { swaps }),
+    async getDraftCaptains(leagueId, uid) {
+      const s = await F.getDoc(d('draftTeams', `${leagueId}_${uid}`));
+      return s.exists() ? s.data().captains || {} : {};
+    },
+    saveDraftCaptains: (leagueId, uid, captains) =>
+      F.setDoc(d('draftTeams', `${leagueId}_${uid}`), { leagueId, uid, captains, updatedAt: F.serverTimestamp() }, { merge: true }),
+    async listDraftLeagues() {
+      const q = await F.getDocs(F.query(F.collection(db, 'leagues'), F.where('mode', '==', 'draft')));
+      return q.docs.map((x) => ({ id: x.id, ...x.data() }));
+    },
+    async listDraftCaptains(leagueId) {
+      const q = await F.getDocs(F.query(F.collection(db, 'draftTeams'), F.where('leagueId', '==', leagueId)));
+      return Object.fromEntries(q.docs.map((x) => [x.data().uid, x.data().captains || {}]));
+    },
+    saveLeagueBoard: (id, board) => F.setDoc(d('leagueBoards', id), board),
+    async getLeagueBoard(id) {
+      const s = await F.getDoc(d('leagueBoards', id));
+      return s.exists() ? s.data() : null;
     },
     async getLeague(id) {
       const s = await F.getDoc(d('leagues', id));
@@ -164,11 +199,37 @@ function demoStore() {
     async savePublicTeams(map) { db.publicTeams = { ...(db.publicTeams || {}), ...map }; commit(); },
     async getPublicTeam(uid) { return db.publicTeams?.[uid] || null; },
 
-    async createLeague(uid, name, myName) {
+    async createLeague(uid, name, myName, mode = 'classic', pickHours = 8) {
       const id = 'demo-' + Math.random().toString(36).slice(2, 8);
       db.leagues[id] = { name, ownerUid: uid, members: [uid], names: { [uid]: myName } };
+      if (mode === 'draft') Object.assign(db.leagues[id], { mode: 'draft', draft: { status: 'waiting', pickHours } });
       commit();
       return id;
+    },
+    async setDraft(id, draft) { db.leagues[id].draft = draft; commit(); },
+    async draftTransaction(id, expectPickNo, change) {
+      const draft = db.leagues[id]?.draft;
+      if (!draft || draft.pickNo !== expectPickNo) return false;
+      const next = change(draft);
+      if (!next) return false;
+      db.leagues[id].draft = next; commit(); return true;
+    },
+    async setSwaps(id, swaps) { db.leagues[id].swaps = swaps; commit(); },
+    async getDraftCaptains(leagueId, uid) { return db.draftTeams?.[`${leagueId}_${uid}`]?.captains || {}; },
+    async saveDraftCaptains(leagueId, uid, captains) { db.draftTeams = { ...(db.draftTeams || {}), [`${leagueId}_${uid}`]: { leagueId, uid, captains } }; commit(); },
+    async listDraftLeagues() { return Object.entries(db.leagues).filter(([, l]) => l.mode === 'draft').map(([id, l]) => ({ id, ...l })); },
+    async listDraftCaptains(leagueId) {
+      return Object.fromEntries(Object.values(db.draftTeams || {}).filter((t) => t.leagueId === leagueId).map((t) => [t.uid, t.captains || {}]));
+    },
+    async saveLeagueBoard(id, board) { db.leagueBoards = { ...(db.leagueBoards || {}), [id]: board }; commit(); },
+    async getLeagueBoard(id) { return db.leagueBoards?.[id] || null; },
+    // Demo only: add pretend friends to a draft league so it can be drafted alone.
+    async addDemoMembers(id) {
+      const l = db.leagues[id];
+      for (const [uid, name] of [['demo-maya', 'Maya R.'], ['demo-dev', 'Dev']]) {
+        if (!l.members.includes(uid) && l.members.length < 4) { l.members.push(uid); l.names = { ...(l.names || {}), [uid]: name }; }
+      }
+      commit();
     },
     async getLeague(id) { return db.leagues[id] ? { id, ...db.leagues[id] } : null; },
     async joinLeague(id, uid, myName) {

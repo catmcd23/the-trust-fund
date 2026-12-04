@@ -279,3 +279,23 @@ a.srow:hover { background: #FFF8EA; color: var(--ink); }
 .appicon { flex: none; width: 40px; height: 40px; border-radius: 10px; background: var(--oak); border: 2px solid var(--ink); display: grid; place-items: center; color: var(--gold); font-family: var(--display); font-weight: 800; }
 .gloss { padding: 10px 0; border-top: 1px solid #F0E4D2; }
 .gloss div { font-size: 14px; color: #4A3826; margin-top: 2px; }
+
+/* ---- Draft leagues ---- */
+.modes { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.modes legend { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+.mode { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 2px solid var(--ink); border-radius: 14px; background: #fff; cursor: pointer; }
+.mode input { margin-top: 3px; accent-color: var(--crimson); }
+.mode b { display: block; }
+.mode small { display: block; color: #6b5444; font-size: 13px; line-height: 1.35; }
+.mode:has(input:checked) { background: #FFF0C2; box-shadow: 3px 3px 0 var(--ink); }
+.draft-only { display: none; }
+form:has(input[name="mode"][value="draft"]:checked) .draft-only { display: grid; }
+.field select { font: inherit; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 12px; background: #fff; }
+.dgrid { display: grid; gap: 4px; align-items: center; font-size: 12px; }
+.dgrid .dh { text-align: center; font-weight: 800; }
+.dgrid .dname { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dgrid .dname.me { color: var(--crimson); }
+.dcell { min-height: 34px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px 2px; border: 2px solid var(--ink); border-radius: 10px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.dcell.empty { border-style: dashed; opacity: .45; background: transparent; }
+.dcell.out { text-decoration: line-through; opacity: .55; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }

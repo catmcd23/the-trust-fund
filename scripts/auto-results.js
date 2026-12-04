@@ -16,6 +16,7 @@ import { writeFileSync } from 'node:fs';
 import { initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { buildLeaderboard, buildPublicTeams } from '../js/scoring.js';
+import { buildLeagueBoard } from '../js/draft.js';
 import { airedUnlogged, buildPrompt, parseModelJson, validateExtraction, summarize } from './lib/auto.js';
 
 const SITE = 'https://thetrustfund.app';
@@ -108,7 +109,17 @@ async function main() {
       for (const [uid, snap] of snaps.slice(i, i + 400)) batch.set(db.doc(`publicTeams/${uid}`), snap);
       await batch.commit();
     }
-    console.log(`Saved episodes ${savedEps.join(', ')} and rebuilt the leaderboard for ${teams.length} teams.`);
+    // Standings for each finished draft league.
+    const byUid = Object.fromEntries(teams.map((t) => [t.uid, t]));
+    const drafts = (await db.collection('leagues').where('mode', '==', 'draft').get()).docs;
+    for (const doc of drafts) {
+      const l = { id: doc.id, ...doc.data() };
+      if (l.draft?.status !== 'done') continue;
+      const caps = (await db.collection('draftTeams').where('leagueId', '==', l.id).get()).docs
+        .reduce((m, x) => ({ ...m, [x.data().uid]: x.data().captains || {} }), {});
+      await db.doc(`leagueBoards/${l.id}`).set(buildLeagueBoard(l, caps, byUid, merged, now.toISOString()));
+    }
+    console.log(`Saved episodes ${savedEps.join(', ')} and rebuilt the leaderboard for ${teams.length} teams and ${drafts.length} draft leagues.`);
   }
 
   const s = summarize(checked, SITE);

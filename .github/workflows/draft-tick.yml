@@ -1,0 +1,29 @@
+name: Keep draft leagues moving
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # every 30 minutes: overdue auto-picks (does nothing after the premiere)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trust-fund-draft
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Firebase admin library
+        run: npm install --no-save --no-audit --no-fund firebase-admin@12
+      - name: Make overdue picks
+        run: node scripts/draft-tick.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
