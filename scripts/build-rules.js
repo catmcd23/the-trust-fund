@@ -158,7 +158,8 @@ service cloud.firestore {
         && (request.resource.data.get('mode', 'classic') == 'classic'
             || (request.resource.data.mode == 'draft' && request.resource.data.draft.status == 'waiting'));
       allow update: if signedIn() && (memberChange() || draftSettings() || draftPick() || draftSwap());
-      allow delete: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      // The owner (or the admin) can delete a league. Members' teams aren't affected.
+      allow delete: if signedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
     }
 
     // Episode results and the saved leaderboard: everyone reads, only the admin writes.
@@ -177,6 +178,7 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && id == request.resource.data.leagueId + '_' + request.auth.uid
         && request.resource.data.get('captains', {}).keys().hasOnly([openWeek()]);
+      allow delete: if isAdmin();
       allow update: if signedIn()
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid

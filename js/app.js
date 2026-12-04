@@ -1084,7 +1084,9 @@ function leaguesView() {
       <span class="sub">Start one and send the invite link to your group chat, or open a friend's invite link to join theirs. Everyone who plays is also on the <a href="#/everyone">Everyone</a> leaderboard.</span>
       <button class="btn primary block" data-action="start-league">Start a league</button></div>`;
   } else if (isDraft(league)) {
-    body = draftLeagueBody(league);
+    body = draftLeagueBody(league) + (league.ownerUid === S.user.uid
+      ? `<button class="btn link" data-action="delete-league" data-id="${esc(league.id)}">Delete this league</button>`
+      : league.draft?.status === 'waiting' ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : '');
   } else {
     const byUid = Object.fromEntries((S.board.rows || []).map((r) => [r.uid, r]));
     const rows = rerank(league.members.map((uid) => byUid[uid] ||
@@ -1099,7 +1101,7 @@ function leaguesView() {
       </div>
       ${started ? podium(rows) + honours(rows) : ''}
       ${leaderboard(rows, started ? 'Standings' : 'Members · points start after the premiere')}
-      ${league.ownerUid !== S.user.uid ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : ''}`;
+      ${league.ownerUid !== S.user.uid ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : `<button class="btn link" data-action="delete-league" data-id="${esc(league.id)}">Delete this league</button>`}`;
   }
 
   return layout({
@@ -1371,6 +1373,11 @@ app.addEventListener('click', (e) => {
         await refresh();
         S.tab = id;
       });
+    }
+    case 'delete-league': {
+      const lg = S.leagues.find((x) => x.id === id);
+      if (!confirm(`Delete “${lg?.name || 'this league'}” for everyone in it? Their teams and points stay; only the league goes. This can't be undone.`)) return;
+      return act(async () => { await S.store.deleteLeague(id); S.tab = null; S.msg = `Deleted “${lg?.name || 'the league'}”.`; await refresh(); });
     }
     case 'leave':
       if (!confirm('Leave this league? You can rejoin with the invite link.')) return;

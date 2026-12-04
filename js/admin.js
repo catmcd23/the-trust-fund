@@ -12,7 +12,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const EPISODES = WEEKS.flatMap((w) => w.episodes.map((ep) => ({ ep, week: w.week, airAt: w.airAt })));
 const fmt = (iso) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }).format(new Date(iso));
 
-const S = { store: null, user: null, admin: false, results: { episodes: {}, season: {} }, ep: null, msg: '', players: null, q: '' };
+const S = { store: null, user: null, admin: false, results: { episodes: {}, season: {} }, ep: null, msg: '', players: null, q: '', lq: '' };
 
 function shell(body) {
   root.innerHTML = `
@@ -114,6 +114,29 @@ function playersSection() {
     </form>`).join('') || '<p class="sub">No teams match.</p>'}
     ${teams.length > 50 && !q ? '<p class="sub">Showing 50. Search to find others.</p>' : ''}
     <button class="btn block" data-action="load-players">Refresh counts</button>
+  </div>
+  ${leaguesSection(leagues, teams)}`;
+}
+
+function leaguesSection(leagues, teams) {
+  const nameOf = Object.fromEntries(teams.map((t) => [t.uid, t.displayName]));
+  const q = S.lq.trim().toLowerCase();
+  const list = leagues
+    .filter((l) => !q || (l.name || '').toLowerCase().includes(q))
+    .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+    .slice(0, 50);
+  return `<div class="card stack"><h2>Leagues</h2>
+    <label class="field">Find a league <input type="search" data-action="league-search" value="${esc(S.lq)}" placeholder="League name"></label>
+    ${list.map((l) => {
+      const owner = l.names?.[l.ownerUid] || nameOf[l.ownerUid] || 'unknown';
+      const type = l.mode === 'draft' ? `Draft (${l.draft?.status || 'waiting'})` : 'Classic';
+      return `<div class="row" style="border-top:1px solid #0002;padding-top:10px;gap:10px;align-items:flex-start">
+        <div style="min-width:0"><b>${esc(l.name)}</b>
+          <div class="cell-sub">${type} · ${(l.members || []).length} member${(l.members || []).length === 1 ? '' : 's'} · started by ${esc(owner)}</div></div>
+        <button class="btn" style="flex:none;color:#C21F3A" data-action="delete-league" data-id="${esc(l.id)}">Delete</button></div>`;
+    }).join('') || '<p class="sub">No leagues match.</p>'}
+    ${leagues.length > 50 && !q ? '<p class="sub">Showing 50. Search to find others.</p>' : ''}
+    <p class="sub" style="font-size:12px">Deleting a league removes it for everyone in it. Their teams and points aren't affected.</p>
   </div>`;
 }
 
@@ -135,11 +158,13 @@ async function rebuildLeaderboard() {
 }
 
 root.addEventListener('input', (e) => {
-  if (e.target.dataset.action !== 'player-search') return;
-  S.q = e.target.value;
+  const act = e.target.dataset.action;
+  if (act !== 'player-search' && act !== 'league-search') return;
+  const key = act === 'player-search' ? 'q' : 'lq';
+  S[key] = e.target.value;
   render();
-  const box = root.querySelector('[data-action="player-search"]');
-  box.focus(); box.setSelectionRange(S.q.length, S.q.length);
+  const box = root.querySelector(`[data-action="${act}"]`);
+  box.focus(); box.setSelectionRange(S[key].length, S[key].length);
 });
 
 root.addEventListener('change', (e) => {
@@ -207,6 +232,18 @@ root.addEventListener('submit', async (e) => {
 root.addEventListener('click', async (e) => {
   const a = e.target.closest('[data-action]')?.dataset.action;
   if (a === 'signin') await S.store.signIn();
+  if (a === 'delete-league') {
+    const id = e.target.closest('[data-action]').dataset.id;
+    const l = S.players.leagues.find((x) => x.id === id);
+    if (!confirm(`Delete “${l?.name}” (${(l?.members || []).length} members)? This can't be undone.`)) return;
+    try {
+      await S.store.deleteLeague(id);
+      if (l?.mode === 'draft') await S.store.deleteLeagueExtras(id);
+      S.players.leagues = S.players.leagues.filter((x) => x.id !== id);
+      S.msg = `Deleted “${l?.name}”.`;
+    } catch (err) { S.msg = 'Delete failed: ' + (err.message || err) + '. Have the latest database rules been published?'; }
+    return render();
+  }
   if (a === 'load-players') {
     try {
       const [teams, leagues] = await Promise.all([S.store.listTeams(), S.store.listLeagues()]);

@@ -86,6 +86,12 @@ async function firebaseStore() {
       return q.docs.map((x) => ({ id: x.id, ...x.data() }));
     },
     moderateTeam: (uid, changes) => F.updateDoc(d('teams', uid), changes),
+    deleteLeague: (id) => F.deleteDoc(d('leagues', id)),
+    // Admin: also remove a deleted draft league's standings and members' draft captains.
+    async deleteLeagueExtras(id) {
+      const q = await F.getDocs(F.query(F.collection(db, 'draftTeams'), F.where('leagueId', '==', id)));
+      await Promise.all([...q.docs.map((x) => F.deleteDoc(x.ref)), F.deleteDoc(d('leagueBoards', id))]);
+    },
 
     // All episode results live in one document, so each visit costs one read.
     async getResults() {
@@ -199,6 +205,12 @@ function demoStore() {
     async listTeams() { return Object.entries(db.teams).map(([uid, t]) => ({ uid, ...t })); },
     async listLeagues() { return Object.entries(db.leagues).map(([id, l]) => ({ id, ...l })); },
     async moderateTeam(uid, changes) { Object.assign(db.teams[uid], changes); commit(); },
+    async deleteLeague(id) { delete db.leagues[id]; commit(); },
+    async deleteLeagueExtras(id) {
+      for (const k of Object.keys(db.draftTeams || {})) if (k.startsWith(id + '_')) delete db.draftTeams[k];
+      if (db.leagueBoards) delete db.leagueBoards[id];
+      commit();
+    },
 
     async getResults() { return { episodes: db.episodes, season: db.season, traitors: db.traitors || [] }; },
     async saveResults(r) { db.episodes = r.episodes; db.season = r.season; db.traitors = r.traitors || []; commit(); },
