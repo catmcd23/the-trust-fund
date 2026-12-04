@@ -2,7 +2,7 @@ import { SEASON, TIERS, PLAYERS, WEEKS, FINALE_EPISODE, playerById, tierById } f
 import {
   POINTS, scoreTeam, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
   weekOfEpisode, validatePicks, canSetCaptain, eligibleReplacements, addReplacement,
-  canCallBanishment, replacementsLeft, captainFor, captainCarried, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
+  canCallBanishment, replacementsLeft, captainFor, captainCarried, weekRecap, seasonBench, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
 import {
@@ -696,11 +696,13 @@ function draftTeamView(l) {
           <div><div class="label">${esc(l.name)} · draft team</div><div class="big">${score.total}</div>${row?.week ? `<div class="note" style="color:#A6E8C8;font-weight:700">+${row.week} this week</div>` : ''}</div>
           <div style="text-align:right"><div class="label">In ${esc(l.name)}</div><div class="mid">${row?.rank ? ordinal(row.rank) : '—'}</div></div>
         </div></section>
+      ${recapCard(team)}
       ${week ? `<section class="countdown">${countdownBox(week.airAt, `${week.episodes.length > 1 ? 'Episodes ' + week.episodes.join(' & ') : 'Episode ' + week.episodes[0]} locks in`)}
         <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b>${carried ? ' <span style="opacity:.75">(kept from last week)</span>' : ''}</div></section>` : ''}
       ${banishCallCard(S.team, week, status, true)}
       <div class="row"><h2>Your draft five</h2><span class="meta">${swapsLeft(l, uid)} of ${MAX_REPLACEMENTS} replacements left</span></div>
       ${cards}
+      ${stackCard(team)}
       ${bonusSummary(S.team, score.bonus)}
       <span class="sub" style="font-size:12px">Traitor guesses and your winner pick are set on your main team before the premiere and count in every league.</span>
       <a class="btn block" href="#/leagues" data-action="tab-league" data-id="${esc(l.id)}">See ${esc(l.name)} standings</a>`,
@@ -731,6 +733,53 @@ function bonusSummary(t, b) {
     <span class="sub">Banishment calls right: ${b.banishHits}</span>
     ${t?.winnerPick ? `<span class="sub">Winner pick: ${esc(nameOf(t.winnerPick))}</span>` : ''}
   </div>`;
+}
+
+// ---- How your team did: the latest week, and against every possible team ----
+const EVENT = { survived: 'survived', shield: 'won a shield', murdered: 'murdered', banished: 'banished', left: 'left the game', finalist: 'made the finale', winner: 'won the season!' };
+const pctLine = (b) => (b.matchedBest ? 'You matched the best possible five' : `Better than ${b.pct}% of all possible teams`);
+const bestFive = (ids, pts) => `<div class="chips" style="margin-top:2px">${ids.map((id) => `<span class="chip" style="${tierColors[playerById[id].tier - 1]};border-color:var(--ink)">${esc(nameOf(id))}</span>`).join('')}</div>`;
+
+function recapCard(team) {
+  const r = weekRecap(team, S.results);
+  if (!r) return '';
+  const label = r.episodes.length > 1 ? `Episodes ${r.episodes.join(' & ')}` : `Episode ${r.episodes[0]}`;
+  const rows = r.players
+    .sort((a, b) => b.pts - a.pts)
+    .map((p) => {
+      const what = [...new Set(p.events)].map((e) => EVENT[e] || e).join(', ');
+      const out = p.events.some((e) => ['murdered', 'banished', 'left'].includes(e));
+      return `<div class="row" style="font-size:14px;align-items:flex-start;gap:10px">
+        <span><b>${esc(nameOf(p.id))}</b>${p.captain ? ' <span class="pill">Captain ×2</span>' : ''}<br><span class="sub" style="font-size:13px;${out ? 'color:var(--crimson);font-weight:600' : ''}">${esc(what)}</span></span>
+        <b style="flex:none">${p.pts ? '+' + p.pts : '0'}</b></div>`;
+    }).join('');
+  const callRow = r.call ? `<div class="row" style="font-size:14px"><span>Banishment call: <b>${esc(nameOf(r.call))}</b> ${r.callHit ? '✓' : '✗'}</span><b>${r.callHit ? '+' + r.callPoints : '0'}</b></div>` : '';
+  const traitorRow = r.traitorPoints ? `<div class="row" style="font-size:14px"><span>Traitors you named</span><b>+${r.traitorPoints}</b></div>` : '';
+  return `<section class="card gold stack">
+    <div class="row"><h2>${label}</h2><b style="font-family:var(--display);font-size:24px">+${r.total}</b></div>
+    ${rows || '<span class="sub">None of your players were in the game.</span>'}
+    ${callRow}${traitorRow}
+    <div style="border-top:2px dashed #2A1B1033;padding-top:10px" class="stack">
+      <b>${pctLine(r.bench)} this week</b>
+      <span class="sub" style="font-size:13px">${r.bench.matchedBest ? 'Nobody could have done better with any five players' : `Your players scored +${r.players.reduce((a, p) => a + p.base, 0)} and the best possible five scored +${r.bench.bestPts}`} (before captain and calls):</span>
+      ${bestFive(r.bench.best)}
+    </div>
+  </section>`;
+}
+
+function stackCard(team) {
+  const b = seasonBench(team, S.results);
+  if (!b) return '';
+  const bar = Math.max(4, Math.min(100, b.pct));
+  return `<section class="card stack">
+    <div class="row"><h2>How you stack up</h2><span class="meta">season so far</span></div>
+    <p style="margin:0"><b>${b.matchedBest ? `Your five is tied for the best of all ${b.total.toLocaleString()} teams anyone could have picked.` : `Your five has beaten ${b.pct}% of the ${b.total.toLocaleString()} teams anyone could have picked.`}</b></p>
+    <div class="gapbar" style="background:#2A1B1018;border-color:var(--ink)"><i style="width:${b.matchedBest ? 100 : bar}%"></i></div>
+    <span class="sub" style="font-size:13px">Your players: ${b.mine} pts · best possible five: ${b.bestPts} pts. Captains and bonus calls aren't counted here, so every team is measured the same way.</span>
+    <div class="stack" style="gap:6px">${b.picks.map((p) => `<div class="row" style="font-size:14px"><span>${esc(nameOf(p.id))} <span class="cell-sub">· ${esc(tierById[playerById[p.id].tier].name)}</span></span><span><b>${ordinal(p.rank)}</b> <span class="cell-sub">of ${p.of} · ${p.pts} pts</span></span></div>`).join('')}</div>
+    <span class="sub" style="font-size:13px">The best five in hindsight:</span>
+    ${bestFive(b.best)}
+  </section>`;
 }
 
 function teamSwitcher() {
@@ -866,12 +915,14 @@ function teamView() {
         </div>
         ${gap?.bar ? `<div class="gap"><div class="row" style="font-size:12px;color:var(--on-oak-muted)"><span>You</span><span>${gap.text}</span></div><div class="gapbar"><i style="width:${gap.pct}%"></i></div></div>` : ''}
       </section>
+      ${recapCard(t)}
       ${banner}
       ${S.joinLeague ? joinCard() : ''}
       ${callCard}
       <div class="row"><h2>Your five</h2><span class="meta">${replacementsLeft(t)} of ${MAX_REPLACEMENTS} replacements left</span></div>
       ${cards}
       ${formerPts ? `<p class="sub">Plus ${formerPts} pts from players you've replaced.</p>` : ''}
+      ${stackCard(t)}
       ${bonusCard}
       ${week ? `<section class="card stack">
         <div class="row" style="justify-content:flex-start;gap:10px">${icons.calendar}<div><b>Never miss a captain</b><div class="sub" style="font-size:13px">A Thursday 7 p.m. ET reminder in your calendar, every week until the finale.</div></div></div>

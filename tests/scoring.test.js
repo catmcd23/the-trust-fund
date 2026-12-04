@@ -205,3 +205,31 @@ test('captain carries over from the last week you picked one', async () => {
   const swapped = { ...team, replacements: [{ tier: 4, playerId: 'q-burdette', fromEpisode: 3 }] };
   assert.equal(captainFor(swapped, 2, results), null);
 });
+
+test('benchmarks: every possible team, the best five, and the weekly recap', async () => {
+  const { benchmark, weekRecap, seasonBench } = await import('../js/scoring.js');
+  const none = benchmark({}, 0);
+  assert.equal(none.total, 5 * 5 * 5 * 4 * 4);
+  assert.equal(none.beaten, 0);
+  const pts = { 'kristin-chenoweth': 4, 'bianca-del-rio': 1 };
+  const b = benchmark(pts, 5);
+  assert.equal(b.bestPts, 5);
+  assert.ok(b.best.includes('kristin-chenoweth') && b.best.includes('bianca-del-rio'));
+  assert.equal(b.beaten, b.total - 5 * 4 * 4); // only teams with both Kristin and Bianca tie at 5
+  const team = {
+    picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'jag-bains' },
+    captains: { 1: 'taylor-hale' }, banishCalls: { 1: 'cody-simpson' },
+  };
+  const ep = (o = {}) => ({ murdered: [], banished: [], left: [], shields: [], ...o });
+  const results = { episodes: { 1: ep({ shields: ['taylor-hale'] }), 2: ep({ murdered: ['jag-bains'], banished: ['cody-simpson'] }) } };
+  const r = weekRecap(team, results);
+  assert.equal(r.week, 1);
+  const taylor = r.players.find((p) => p.id === 'taylor-hale');
+  assert.equal(taylor.pts, (1 + 3 + 1) * 2);
+  assert.deepEqual(r.players.find((p) => p.id === 'jag-bains').events, ['survived', 'murdered']);
+  assert.equal(r.callHit, true);
+  assert.equal(r.total, 10 + 2 + 2 + 2 + 1 + 2);
+  const s = seasonBench(team, results);
+  assert.equal(s.mine, 2 + 2 + 2 + 5 + 1);
+  assert.equal(s.picks.find((p) => p.id === 'taylor-hale').rank, 1);
+});

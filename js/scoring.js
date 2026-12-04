@@ -14,7 +14,7 @@
 //   replacements: [{ tier, playerId, fromEpisode }], // at most MAX_REPLACEMENTS
 // }
 
-import { PLAYERS, WEEKS, FINALE_EPISODE, SEASON, playerById } from './data.js';
+import { PLAYERS, TIERS, WEEKS, FINALE_EPISODE, SEASON, playerById } from './data.js';
 
 export const POINTS = { survive: 1, shield: 3, finale: 5, win: 10, captainMultiplier: 2, traitorGuess: 3, banishCall: 2 };
 export const MAX_REPLACEMENTS = 3;
@@ -343,4 +343,105 @@ export function castScores(results) {
       if (!aIn && a.outEp !== b.outEp) return b.outEp - a.outEp; // then most recently out
       return b.pts - a.pts || a.name.localeCompare(b.name);
     });
+}
+
+// ---- Benchmarks: how a team compares with the game itself ----------------
+// Points each cast member earned in each logged episode (before any captain doubling).
+export function castPointsByEpisode(results) {
+  const status = castStatus(results);
+  const season = results?.season || {};
+  const out = {};
+  for (const n of loggedEpisodes(results)) {
+    const r = results.episodes[n];
+    out[n] = {};
+    for (const p of PLAYERS) {
+      if (isOutBefore(status, p.id, n)) { out[n][p.id] = 0; continue; }
+      let pts = status[p.id].outEp !== n ? POINTS.survive : 0;
+      if ((r.shields || []).includes(p.id)) pts += POINTS.shield;
+      if (n === FINALE_EPISODE) {
+        if ((season.finalists || []).includes(p.id)) pts += POINTS.finale;
+        if (season.winner === p.id) pts += POINTS.win;
+      }
+      out[n][p.id] = pts;
+    }
+  }
+  return out;
+}
+
+// Every possible team (one player per tier) scored on the given points, no captain.
+// Returns how many score less than `mine`, how many there are, and the best possible five.
+export function benchmark(points, mine, myIds = []) {
+  const byTier = TIERS.map((t) => PLAYERS.filter((p) => p.tier === t.id));
+  let sums = [0];
+  for (const list of byTier) {
+    const next = [];
+    for (const s of sums) for (const p of list) next.push(s + (points[p.id] || 0));
+    sums = next;
+  }
+  // On a tie, show your own player in the best five.
+  const mineFirst = (a, b) => Number(myIds.includes(b.id)) - Number(myIds.includes(a.id));
+  const best = byTier.map((list) => [...list].sort((a, b) => (points[b.id] || 0) - (points[a.id] || 0) || mineFirst(a, b) || a.name.localeCompare(b.name))[0].id);
+  const bestPts = best.reduce((a, id) => a + (points[id] || 0), 0);
+  return {
+    matchedBest: mine >= bestPts,
+    total: sums.length,
+    beaten: sums.filter((s) => s < mine).length,
+    pct: Math.round((sums.filter((s) => s < mine).length / sums.length) * 100),
+    best,
+    bestPts,
+  };
+}
+
+// Rank of a player within their tier on the given points (1 = best).
+export function tierRank(points, id) {
+  const p = playerById[id];
+  const list = PLAYERS.filter((x) => x.tier === p.tier).sort((a, b) => (points[b.id] || 0) - (points[a.id] || 0));
+  return { rank: list.findIndex((x) => (points[x.id] || 0) === (points[id] || 0)) + 1, of: list.length };
+}
+
+// What happened to your team in the latest week with results.
+export function weekRecap(team, results) {
+  const last = loggedEpisodes(results).at(-1);
+  if (!last) return null;
+  const status = castStatus(results);
+  const week = weekOfEpisode(last);
+  const eps = WEEKS.find((w) => w.week === week).episodes.filter((e) => results.episodes?.[e]);
+  const byEp = castPointsByEpisode(results);
+  const captain = captainFor(team, week, results, status);
+  const season = results.season || {};
+  const players = {};
+  for (const n of eps) {
+    for (const id of Object.values(rosterAt(team, n))) {
+      if (!id || isOutBefore(status, id, n)) continue;
+      const r = results.episodes[n];
+      const row = players[id] || (players[id] = { id, base: 0, events: [] });
+      row.base += byEp[n][id] || 0;
+      if (status[id].outEp === n) row.events.push(status[id].how);
+      else row.events.push('survived');
+      if ((r.shields || []).includes(id)) row.events.push('shield');
+      if (n === FINALE_EPISODE && (season.finalists || []).includes(id)) row.events.push('finalist');
+      if (n === FINALE_EPISODE && season.winner === id) row.events.push('winner');
+    }
+  }
+  const list = Object.values(players).map((p) => ({ ...p, captain: p.id === captain, pts: p.base * (p.id === captain ? POINTS.captainMultiplier : 1) }));
+  const call = team.banishCalls?.[week] || team.banishCalls?.[String(week)] || null;
+  const callHit = !!call && eps.some((n) => (results.episodes[n].banished || []).includes(call));
+  const traitorPoints = week === 1 ? scoreTeam(team, results).bonus.traitorPoints : 0;
+  const weekPoints = Object.fromEntries(PLAYERS.map((p) => [p.id, eps.reduce((a, n) => a + (byEp[n][p.id] || 0), 0)]));
+  const mineBase = list.reduce((a, p) => a + p.base, 0);
+  return {
+    week, episodes: eps, players: list, captain,
+    call, callHit, callPoints: callHit ? POINTS.banishCall : 0, traitorPoints,
+    total: list.reduce((a, p) => a + p.pts, 0) + (callHit ? POINTS.banishCall : 0) + traitorPoints,
+    bench: benchmark(weekPoints, mineBase, list.map((p) => p.id)),
+  };
+}
+
+// Season so far: your five's points (no captain or bonus calls) against every possible team.
+export function seasonBench(team, results) {
+  if (!loggedEpisodes(results).length) return null;
+  const pts = Object.fromEntries(castScores(results).map((p) => [p.id, p.pts]));
+  const mine = scoreTeam({ ...team, captains: {} }, results).playerPoints;
+  const ids = Object.values(team.picks || {});
+  return { mine, ...benchmark(pts, mine, Object.values(rosterAt(team, loggedEpisodes(results).at(-1)))), picks: ids.map((id) => ({ id, ...tierRank(pts, id), pts: pts[id] || 0 })) };
 }
