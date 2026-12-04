@@ -260,6 +260,7 @@ function pickView() {
     body: `
       <nav class="tiers" aria-label="Tiers">${tierTabs}</nav>
       <div class="row"><h2>Tier ${tier.id} · ${esc(tier.name)}</h2><span class="meta">${PLAYERS.filter((p) => p.tier === tier.id).length} players</span></div>
+      <p class="banner" style="margin:0">${esc(tier.blurb)}</p>
       <div class="stack">${players}</div>
       <div class="card stack">
         <label class="field" for="winner">Tiebreaker: who wins the season?

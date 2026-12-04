@@ -7,12 +7,13 @@ export const SEASON = {
   lockAt: '2027-01-14T21:00:00-05:00',
 };
 
+// blurb: shown at the top of each tier while drafting.
 export const TIERS = [
-  { id: 1, name: 'Headliners' },
-  { id: 2, name: 'Big names' },
-  { id: 3, name: 'Reality royalty' },
-  { id: 4, name: 'Game veterans' },
-  { id: 5, name: 'Wildcards' },
+  { id: 1, name: 'Headliners', blurb: 'The most famous faces in the castle: stars of stage, screen, sport and music. Big names make big targets.' },
+  { id: 2, name: 'Big names', blurb: 'Well-known faces from TV, sport and drag. Recognizable, but with less of a spotlight on them.' },
+  { id: 3, name: 'Reality royalty', blurb: 'Reality TV stars who know how to work a room, read a rivalry and stay in the story.' },
+  { id: 4, name: 'Game veterans', blurb: "They've played strategy games on TV before. They know the game, and everyone knows they know it." },
+  { id: 5, name: 'Wildcards', blurb: 'Lesser-known names and fresh faces. Easy to overlook, and anyone can go the distance.' },
 ];
 
 // Names only: no photos, logos or show imagery.
