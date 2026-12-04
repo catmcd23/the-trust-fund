@@ -93,7 +93,7 @@ function render() {
   else if (!S.user) view = signInView();
   else if (!S.profile?.ageConfirmedAt) view = ageView();
   else if (route() === 'rules') view = rulesView();
-  else if (!S.team || route() === 'pick') view = isLocked(now()) ? (S.team ? teamView() : lockedView()) : pickView();
+  else if (!S.team || route() === 'pick') view = isLocked(now()) ? (S.team ? teamView() : lockedView()) : (!S.team && !S.introSeen ? tiersIntroView() : pickView());
   else if (route() === 'leagues') view = leaguesView();
   else view = teamView();
   app.className = 'shell' + (route() === 'home' ? ' home' : '');
@@ -102,13 +102,14 @@ function render() {
 
 // ---- Views ---------------------------------------------------------------
 
+const tierColors = ['background:#4A1A14;color:#FFF5E4', 'background:#C21F3A;color:#FFF5E4', 'background:#FF6B2C', 'background:#0B7A52;color:#FFF5E4', 'background:#FFF5E4'];
+
 const candle = (h) => `<svg width="14" height="${h}" viewBox="0 0 18 ${h + 10}" aria-hidden="true"><path d="M9 2c3 4 3 7 0 10-3-3-3-6 0-10z" fill="#FFC94A"/><rect x="5" y="14" width="8" height="${h - 4}" rx="1" fill="#FFF5E4"/></svg>`;
 
 function homeView() {
   const cta = !S.user
     ? `<a class="btn primary big block" href="#/join">Take your seat, it's free</a>`
     : `<a class="btn primary big block" href="#/${S.team ? 'team' : 'pick'}">${S.team ? 'Go to my team' : 'Pick your five'}</a>`;
-  const tierColors = ['background:#4A1A14;color:#FFF5E4', 'background:#C21F3A;color:#FFF5E4', 'background:#FF6B2C', 'background:#0B7A52;color:#FFF5E4', 'background:#FFF5E4'];
   return layout({
     bare: true,
     nav: !!(S.user && S.team),
@@ -220,6 +221,29 @@ function lockedView() {
   });
 }
 
+function tiersIntroView() {
+  return layout({
+    title: 'Before you draft',
+    sub: 'How the five tiers work, in 30 seconds.',
+    nav: false,
+    body: `
+      <div class="card stack">
+        <h2>Why tiers?</h2>
+        <p style="margin:0">The ${PLAYERS.length} players are split into ${TIERS.length} tiers, from the biggest headliners to the wildcards. You pick <b>one player from each tier</b>, so nobody can load their team with the five most famous names.</p>
+        <p style="margin:0">Everyone ends up trusting someone lesser known, and on this show fame has never kept anyone safe. Your wildcard could win you the league.</p>
+      </div>
+      ${TIERS.map((t, i) => `<div class="card" style="display:flex;gap:12px;align-items:flex-start">
+        <span style="flex:none;width:44px;height:44px;border-radius:12px;border:2px solid #2A1B10;display:grid;place-items:center;font-family:var(--display);font-weight:800;${tierColors[i]}">T${t.id}</span>
+        <div><div class="row" style="justify-content:flex-start;gap:8px"><b>${esc(t.name)}</b><span class="meta">${PLAYERS.filter((p) => p.tier === t.id).length} players</span></div>
+        <div class="sub" style="margin-top:2px">${esc(t.blurb)}</div></div></div>`).join('')}
+      <div class="banner">
+        <b>Good to know:</b> if one of your players is murdered or banished, you replace them with someone <b>from the same tier</b> (${MAX_REPLACEMENTS} times a season). After your five, you'll make your winner call and can name up to ${TRAITOR_GUESSES} Traitors for bonus points.
+      </div>
+      <button class="btn primary big block" data-action="intro-done">Ready to pick my players</button>
+      <p class="fine">${DISCLAIMER}</p>`,
+  });
+}
+
 function pickView() {
   if (!S.draft) {
     const t = S.team;
@@ -260,7 +284,7 @@ function pickView() {
     body: `
       <nav class="tiers" aria-label="Tiers">${tierTabs}</nav>
       <div class="row"><h2>Tier ${tier.id} · ${esc(tier.name)}</h2><span class="meta">${PLAYERS.filter((p) => p.tier === tier.id).length} players</span></div>
-      <p class="banner" style="margin:0">${esc(tier.blurb)}</p>
+      <p class="banner" style="margin:0">${esc(tier.blurb)} ${S.team ? '' : '<button class="btn link" data-action="intro-again">How tiers work</button>'}</p>
       <div class="stack">${players}</div>
       <div class="card stack">
         <label class="field" for="winner">Tiebreaker: who wins the season?
@@ -578,6 +602,10 @@ app.addEventListener('click', (e) => {
     }
     case 'cancel-edit':
       S.draft = null; return;
+    case 'intro-done':
+      S.introSeen = true; window.scrollTo(0, 0); return render();
+    case 'intro-again':
+      S.introSeen = false; window.scrollTo(0, 0); return render();
     case 'traitor-guess': {
       const g = S.draft.traitorGuesses;
       if (g.includes(id)) S.draft.traitorGuesses = g.filter((x) => x !== id);
