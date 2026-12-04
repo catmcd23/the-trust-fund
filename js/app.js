@@ -581,10 +581,11 @@ function leaguesView() {
       ${S.joinLeague ? joinCard() : ''}
       ${S.creating ? createForm(true) : ''}
       <div class="tabs" role="tablist" aria-label="Leaderboards">
-        ${tabs.map((x) => `<button role="tab" aria-selected="${x.id === S.tab}" data-action="tab" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
+        ${tabs.map((x) => `<button role="tab" aria-selected="${x.id === S.tab && !S.creating}" data-action="tab" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
+        <button data-action="start-league" aria-pressed="${!!S.creating}" style="font-weight:700;color:var(--crimson)">+ New league</button>
       </div>
       ${body}
-      ${S.creating ? '' : createForm(false)}
+      ${S.creating || league ? '' : createForm(false)}
       <p class="fine">${DISCLAIMER}</p>`,
   });
 }
@@ -768,7 +769,7 @@ app.addEventListener('click', (e) => {
       });
     }
     case 'tab':
-      S.tab = id; S.tabChosen = true; return render();
+      S.tab = id; S.tabChosen = true; S.creating = false; return render();
     case 'join':
       return act(async () => {
         await S.store.joinLeague(id, S.user.uid, myName());
