@@ -1,11 +1,11 @@
-// Paste your Firebase web app config here (Firebase console > Project settings > Your apps).
+// Firebase web app config (Firebase console > Project settings > Your apps).
 // These values are safe to commit: access is controlled by firestore.rules, not by hiding the key.
-// While apiKey starts with "YOUR_", the site runs in demo mode (data saved in this browser only).
+// To run in demo mode again (browser storage only), set apiKey to 'YOUR_API_KEY'.
 export const firebaseConfig = {
-  apiKey: 'YOUR_API_KEY',
-  authDomain: 'YOUR_PROJECT.firebaseapp.com',
-  projectId: 'YOUR_PROJECT',
-  storageBucket: 'YOUR_PROJECT.appspot.com',
-  messagingSenderId: 'YOUR_SENDER_ID',
-  appId: 'YOUR_APP_ID',
+  apiKey: 'AIzaSyC-IH1tOm7BGEcsfStcqfXnifC4hPNHPGE',
+  authDomain: 'the-trust-fund.firebaseapp.com',
+  projectId: 'the-trust-fund',
+  storageBucket: 'the-trust-fund.firebasestorage.app',
+  messagingSenderId: '429395548219',
+  appId: '1:429395548219:web:d88a4d5bad5f949850641e',
 };
