@@ -95,12 +95,19 @@ function render() {
   else if (route() === 'rules') view = rulesView();
   else if (!S.team || route() === 'pick') view = isLocked(now()) ? (S.team ? teamView() : lockedView()) : (!S.team && !S.introSeen ? tiersIntroView() : pickView());
   else if (route() === 'leagues') view = leaguesView();
+  else if (route() === 'welcome') view = welcomeView();
   else view = teamView();
   app.className = 'shell' + (route() === 'home' ? ' home' : '');
   app.innerHTML = view;
 }
 
 // ---- Views ---------------------------------------------------------------
+
+// Remember that someone came to start a league, across sign-in (this tab only, not a cookie).
+const intent = {
+  set(v) { try { sessionStorage.setItem('tf-intent', v); } catch { /* storage off */ } },
+  take() { try { const v = sessionStorage.getItem('tf-intent'); sessionStorage.removeItem('tf-intent'); return v; } catch { return null; } },
+};
 
 const tierColors = ['background:#4A1A14;color:#FFF5E4', 'background:#C21F3A;color:#FFF5E4', 'background:#FF6B2C', 'background:#0B7A52;color:#FFF5E4', 'background:#FFF5E4'];
 
@@ -128,8 +135,16 @@ function homeView() {
             <div class="r you"><span><i>3</i>You</span><b>27</b></div>
           </div>
           ${cta}
+          <button class="btn block" data-action="start-league" style="background:transparent;color:#FFF5E4;border-color:#FFF5E4;box-shadow:none">Start a league with friends</button>
           <span class="lock">Seats close ${esc(fmt(SEASON.lockAt))} on premiere night.</span>
         </div>
+      </section>
+
+      <section class="band emerald">
+        <h2>Play with your group chat.</h2>
+        <p>Start a private league, drop the link in the chat, and settle it every Thursday. Or play solo: everyone is on the main leaderboard, and your one team counts in every league you join.</p>
+        <button class="btn primary block" data-action="start-league">Start a league</button>
+        <span style="font-size:13px;color:#E2F5EC">Got an invite link? Just open it: it brings you straight to your friends' league.</span>
       </section>
 
       <section class="band crimson">
@@ -171,11 +186,7 @@ function homeView() {
         </div>
       </section>
 
-      <section class="band emerald">
-        <h2>Gather at the round table.</h2>
-        <p>Start a private league, drop the link in your group chat, and settle it every Thursday. One team counts in every league you join.</p>
-        <a class="btn primary block" href="#/${S.user ? 'leagues' : 'join'}">Start a league</a>
-      </section>
+
 
       <footer class="home-footer">
         <div style="display:flex;gap:16px"><a href="#/rules">Full rules</a><a href="privacy.html">Privacy</a></div>
@@ -459,6 +470,34 @@ function joinCard() {
     <button class="btn primary block" data-action="join" data-id="${esc(l.id)}">Join league</button></div>`;
 }
 
+function welcomeView() {
+  const t = S.team;
+  return layout({
+    title: "You're in!",
+    sub: 'Your team is saved. You can change it until the premiere.',
+    body: `
+      <section class="hero-card oak">
+        <div class="tapestry" style="height:12px"></div>
+        <div style="padding:16px 18px;display:flex;flex-direction:column;gap:6px">
+          <div class="label" style="color:var(--on-oak-muted);font-size:13px">Your five</div>
+          ${TIERS.map((tier) => `<div class="row" style="color:#FFF5E4"><span>${esc(nameOf(t.picks[tier.id]))}</span><span style="font-size:12px;color:var(--on-oak-muted)">${esc(tier.name)}</span></div>`).join('')}
+        </div>
+      </section>
+      ${S.joinLeague ? joinCard() : ''}
+      <div class="card stack">
+        <h2>You're on the main leaderboard</h2>
+        <span class="sub">Everyone who plays is ranked there automatically. Playing solo? You're all set.</span>
+      </div>
+      <div class="card stack">
+        <h2>Playing with friends?</h2>
+        <span class="sub">Start a private league and send the link to your group chat. Your one team counts in every league you join.</span>
+        <button class="btn primary block" data-action="start-league">Start a league</button>
+        <span class="sub">Got an invite link from a friend? Open it and you'll get a "Join league" button.</span>
+      </div>
+      <a class="btn block" href="#/team">Go to my team</a>`,
+  });
+}
+
 function leaguesView() {
   const tabs = [{ id: 'all', name: 'Everyone' }, ...S.leagues];
   if (!tabs.some((x) => x.id === S.tab)) S.tab = 'all';
@@ -491,17 +530,23 @@ function leaguesView() {
     title: 'Leagues',
     body: `
       ${S.joinLeague ? joinCard() : ''}
+      ${S.creating ? createForm(true) : ''}
       <div class="tabs" role="tablist" aria-label="Leaderboards">
         ${tabs.map((x) => `<button role="tab" aria-selected="${x.id === S.tab}" data-action="tab" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
       </div>
       ${body}
-      <form class="card stack" data-action="create-league">
-        <label class="field" for="lname">Start a private league
-          <input id="lname" name="name" type="text" maxlength="40" placeholder="Group Chat League" required></label>
-        <button class="btn outline-gold block" type="submit">Create league</button>
-      </form>
+      ${S.creating ? '' : createForm(false)}
       <p class="fine">${DISCLAIMER}</p>`,
   });
+}
+
+function createForm(featured) {
+  return `<form class="card stack ${featured ? 'gold' : ''}" data-action="create-league">
+    ${featured ? '<h2>Name your league</h2><span class="sub">Then copy the invite link into your group chat.</span>' : ''}
+    <label class="field" for="lname">${featured ? 'League name' : 'Start a private league'}
+      <input id="lname" name="name" type="text" maxlength="40" placeholder="Group Chat League" required ${featured ? 'autofocus' : ''}></label>
+    <button class="btn ${featured ? 'primary' : 'outline-gold'} block" type="submit">Create league</button>
+  </form>`;
 }
 
 function rulesView() {
@@ -570,6 +615,7 @@ app.addEventListener('submit', (e) => {
     const id = await S.store.createLeague(S.user.uid, name, myName());
     await refresh();
     S.tab = id;
+    S.creating = false;
   });
 });
 
@@ -602,6 +648,11 @@ app.addEventListener('click', (e) => {
     }
     case 'cancel-edit':
       S.draft = null; return;
+    case 'start-league':
+      if (!S.user) { intent.set('league'); location.hash = '#/join'; return; }
+      if (!S.team) { intent.set('league'); location.hash = '#/pick'; return; }
+      S.creating = true; S.tab = 'all';
+      return go('leagues');
     case 'intro-done':
       S.introSeen = true; window.scrollTo(0, 0); return render();
     case 'intro-again':
@@ -633,9 +684,11 @@ app.addEventListener('click', (e) => {
         if (S.team && S.team.displayName !== newName) {
           await Promise.all(S.leagues.map((l) => S.store.renameInLeague(l.id, S.user.uid, newName)));
         }
+        const isNew = !S.team;
         S.draft = null;
         await refresh();
-        go('team');
+        if (isNew && intent.take() === 'league') { S.creating = true; go('leagues'); }
+        else go(isNew ? 'welcome' : 'team');
       });
     }
     case 'captain': {
@@ -691,7 +744,7 @@ app.addEventListener('click', (e) => {
   }
 });
 
-window.addEventListener('hashchange', () => { S.msg = ''; if (route() !== 'pick') S.draft = null; render(); });
+window.addEventListener('hashchange', () => { S.msg = ''; if (route() !== 'pick') S.draft = null; if (route() !== 'leagues') S.creating = false; window.scrollTo(0, 0); render(); });
 
 // ---- Boot ----------------------------------------------------------------
 
