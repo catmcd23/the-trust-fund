@@ -20,7 +20,7 @@ const nameOf = (id) => playerById[id]?.name || '—';
 const fmt = (iso) => new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
 }).format(new Date(iso)) + ' ET';
-const route = () => (location.hash.replace(/^#\/?/, '') || (S.user ? (joinId() ? 'leagues' : 'team') : 'home')).split('?')[0];
+const route = () => (location.hash.replace(/^#\/?/, '') || (S.user ? (joinId() ? 'leagues' : 'team') : (joinId() ? 'invite' : 'home'))).split('?')[0];
 const go = (r) => { if (route() === r) render(); else location.hash = '#/' + r; };
 const joinId = () => new URLSearchParams(location.search).get('join');
 const joinName = () => (new URLSearchParams(location.search).get('n') || '').slice(0, 40);
@@ -59,6 +59,21 @@ async function refresh() {
   S.joinLeague = id && uid ? await s.getLeague(id) : null;
 }
 
+// Opening an invite link and signing in joins the league right away, before drafting.
+async function acceptInvite() {
+  const l = S.joinLeague;
+  if (!S.user || !l || !S.profile?.ageConfirmedAt) return;
+  if (!l.members?.includes(S.user.uid)) {
+    await S.store.joinLeague(l.id, S.user.uid, myName());
+    S.justJoined = l.name;
+  }
+  S.tab = l.id;
+  S.tabChosen = true;
+  S.joinedLeagueId = l.id;
+  history.replaceState(null, '', location.pathname + (location.search.includes('demo') ? '?demo' : '') + (S.team ? '#/leagues' : '#/pick'));
+  await refresh();
+}
+
 async function act(fn) {
   if (S.busy) return;
   S.busy = true; S.msg = '';
@@ -90,6 +105,7 @@ function render() {
   if (!S.store) return;
   let view;
   if (route() === 'home') view = homeView();
+  else if (route() === 'invite' && !S.user) view = inviteView();
   else if (route() === 'rules' && !S.user) view = rulesView();
   else if (!S.user) view = signInView();
   else if (!S.profile?.ageConfirmedAt) view = ageView();
@@ -201,6 +217,31 @@ function homeView() {
   });
 }
 
+function inviteView() {
+  const name = joinName();
+  return layout({
+    bare: true,
+    nav: false,
+    body: `
+      <section class="hero oak">
+        <div class="tapestry"></div>
+        <div class="inner">
+          <span class="badge" style="align-self:flex-start">You're invited</span>
+          <h1 style="font-size:40px">Join ${name ? `“${esc(name)}”` : 'my league'}<br><em>on The Trust Fund.</em></h1>
+          <p>A free fan fantasy game for <b>The Traitors</b> Season 5 on Peacock. Draft five players, captain one each week, and see who in your group reads the room best. No money involved.</p>
+          <div class="sample stack" style="gap:10px">
+            <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
+              <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
+            <button class="btn primary big block" data-action="signin" ${S.ageChecked ? '' : 'disabled'}>${DEMO ? 'Join (demo)' : 'Sign in with Google to join'}</button>
+          </div>
+          <span class="lock">Signing in adds you to the league. Then you'll pick your five before ${esc(fmt(SEASON.lockAt))}.</span>
+        </div>
+      </section>
+      <p style="text-align:center;margin-top:18px"><a href="#/home">What's The Trust Fund? See how it works</a></p>
+      <p class="fine">${DISCLAIMER}</p>`,
+  });
+}
+
 function signInView() {
   return layout({
     title: 'Take your seat',
@@ -244,6 +285,7 @@ function tiersIntroView() {
     sub: 'How the five tiers work, in 30 seconds.',
     nav: false,
     body: `
+      ${S.justJoined ? `<div class="card gold"><b>You've joined “${esc(S.justJoined)}”.</b> Now pick your five to start scoring.</div>` : ''}
       <div class="card stack">
         <h2>Why tiers?</h2>
         <p style="margin:0">The ${PLAYERS.length} players are split into ${TIERS.length} tiers, from the biggest headliners to the wildcards. You pick <b>one player from each tier</b>, so nobody can load their team with the five most famous names.</p>
@@ -644,6 +686,7 @@ app.addEventListener('click', (e) => {
       return act(async () => {
         await S.store.confirmAge(S.user.uid).catch((e) => { throw new Error('Saving your 18+ confirmation: ' + e.message); });
         await refresh();
+        await acceptInvite();
       });
     case 'tier':
       S.draft.tier = tier; return render();
@@ -689,13 +732,14 @@ app.addEventListener('click', (e) => {
           replacements: S.team?.replacements || [],
         }, !S.team);
         const newName = d.displayName.trim().slice(0, 24);
-        if (S.team && S.team.displayName !== newName) {
+        if (!S.team || S.team.displayName !== newName) {
           await Promise.all(S.leagues.map((l) => S.store.renameInLeague(l.id, S.user.uid, newName)));
         }
         const isNew = !S.team;
         S.draft = null;
         await refresh();
         if (isNew && intent.take() === 'league') { S.creating = true; go('leagues'); }
+        else if (isNew && S.joinedLeagueId) { S.tab = S.joinedLeagueId; S.tabChosen = true; S.justJoined = null; go('leagues'); }
         else go(isNew ? 'welcome' : 'team');
       });
     }
@@ -773,6 +817,7 @@ window.addEventListener('hashchange', () => { S.msg = ''; if (route() !== 'pick'
         if (!p?.ageConfirmedAt) await S.store.confirmAge(u.uid);
       }
       await refresh();
+      await acceptInvite();
     } catch (e) {
       console.error(e);
       S.msg = 'Couldn\'t load your data. Refresh to try again.';
