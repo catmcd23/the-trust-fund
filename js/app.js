@@ -2,7 +2,7 @@ import { SEASON, TIERS, PLAYERS, WEEKS, FINALE_EPISODE, playerById, tierById } f
 import {
   POINTS, scoreTeam, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
   weekOfEpisode, validatePicks, canSetCaptain, eligibleReplacements, addReplacement,
-  canCallBanishment, replacementsLeft, captainFor, captainCarried, weekRecap, seasonBench, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
+  canCallBanishment, replacementsLeft, captainFor, captainCarried, weekRecap, seasonBench, castPointsByEpisode, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
 import {
@@ -50,7 +50,7 @@ const icons = {
 
 const myName = () => (S.team?.displayName || (S.user?.name || '').split(' ')[0] || 'Player').slice(0, 24);
 
-const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not affiliated with or endorsed by Peacock, NBCUniversal, Studio Lambert or The Traitors. The Traitors is a trademark of its owners.';
+const DISCLAIMER = 'Free to play, no money involved. An unofficial fan game, not affiliated with or endorsed by Peacock, NBCUniversal, Studio Lambert, All3Media or The Traitors. The Traitors is a trademark of its owners.';
 
 // ---- Data ----------------------------------------------------------------
 
@@ -112,7 +112,7 @@ async function act(fn) {
 
 function layout({ title, sub = '', meta = SEASON.label, body, nav = true, bare = false }) {
   const r = route();
-  const link = (to, label) => `<a href="#/${to}" ${r === to || (to === S.boardFrom && r.startsWith('player/')) ? 'aria-current="page"' : ''}>${icons[to]}${label}</a>`;
+  const link = (to, label) => `<a href="#/${to}" ${r === to || (to === S.boardFrom && r.startsWith('player/')) || (to === 'castle' && r.startsWith('cast/')) ? 'aria-current="page"' : ''}>${icons[to]}${label}</a>`;
   const right = S.user ? `<span class="meta">${esc(meta)}</span>` : (r === 'join' ? '' : '<a class="signin-link" href="#/join">Sign in</a>');
   return `
     ${DEMO ? '<div class="demo-bar">Demo mode: everything is saved in this browser only.</div>' : ''}
@@ -135,6 +135,7 @@ function render() {
   else if (route() === 'invite' && !S.user) view = inviteView();
   else if (route() === 'rules' && !S.user) view = rulesView();
   else if (route() === 'castle') view = castleView();
+  else if (route().startsWith('cast/')) view = castPlayerView(route().slice(5));
   else if (route() === 'everyone' && S.user) view = everyoneView();
   else if (!S.user) view = signInView();
   else if (!S.profile?.ageConfirmedAt) view = ageView();
@@ -446,6 +447,63 @@ function playerView(uid) {
   });
 }
 
+const ownPct = (id) => (S.board.teamCount ? Math.round(((S.board.ownership?.[id] || 0) / S.board.teamCount) * 100) : 0);
+
+// One cast member: points by episode, how they rank in their tier, and how many teams picked them.
+function castPlayerView(id) {
+  const p = playerById[id];
+  if (!p) return castleView();
+  const cast = castScores(S.results);
+  const me = cast.find((x) => x.id === id);
+  const byEp = castPointsByEpisode(S.results);
+  const status = castStatus(S.results);
+  const tierMates = cast.filter((x) => x.tier === p.tier).sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
+  const tierRank = tierMates.findIndex((x) => x.pts === me.pts) + 1;
+  const hasOwn = !!S.board.ownership;
+  const capWeek = S.board.week;
+  const capCount = S.board.captained?.[id] || 0;
+  const onMine = S.team && Object.values(rosterAt(S.team, nextEpisode(now()) ?? FINALE_EPISODE)).includes(id);
+  const eps = loggedEpisodes(S.results).filter((n) => !isOutBefore(status, id, n));
+  const what = (n) => {
+    const r = S.results.episodes[n];
+    const bits = [];
+    if (status[id].outEp === n) bits.push({ murdered: 'Murdered', banished: 'Banished', left: 'Left the game' }[status[id].how] || 'Out');
+    else bits.push('Survived');
+    if ((r.shields || []).includes(id)) bits.push('won a shield');
+    if (n === FINALE_EPISODE && (S.results.season?.finalists || []).includes(id)) bits.push('made the finale');
+    if (n === FINALE_EPISODE && S.results.season?.winner === id) bits.push('won the season');
+    return bits.join(', ');
+  };
+  const traitorKnown = (S.results.traitors || []).length > 0;
+  return layout({
+    title: p.name,
+    sub: `${esc(p.knownFor)}`,
+    body: `
+      <a href="#/castle" style="font-weight:700;text-decoration:none">← The castle</a>
+      <section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
+        <div class="inner">
+          <div><div class="label">Tier ${p.tier} · ${esc(tierById[p.tier].name)}</div><div class="big">${me.pts}</div><div class="note">points so far</div></div>
+          <div style="text-align:right"><div class="label">In their tier</div><div class="mid">${ordinal(tierRank)}</div><div class="note">of ${tierMates.length}</div></div>
+        </div>
+      </section>
+      <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">${statusPill(id, me.outEp, me.how, lastShield(id))}
+        ${traitorKnown && S.results.traitors.includes(id) ? '<span class="pill out">Original Traitor</span>' : ''}
+        ${onMine ? '<span class="pill">On your team</span>' : ''}</div>
+      <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <div class="card" style="text-align:center"><b style="font-family:var(--display);font-size:30px">${hasOwn ? ownPct(id) + '%' : '—'}</b><div class="sub" style="font-size:13px">${hasOwn ? 'of teams picked them' : 'Picks are revealed when teams lock'}</div></div>
+        <div class="card" style="text-align:center"><b style="font-family:var(--display);font-size:30px">${hasOwn && capWeek ? Math.round((capCount / (S.board.teamCount || 1)) * 100) + '%' : '—'}</b><div class="sub" style="font-size:13px">${hasOwn && capWeek ? `made them captain in week ${capWeek}` : 'captain picks show after episodes air'}</div></div>
+      </div>
+      <h2>Episode by episode</h2>
+      ${eps.length ? `<div class="standings">${eps.map((n) => `<div class="srow"><span class="rk">${n}</span><span class="nm"><b>Episode ${n}</b><span class="cell-sub">${esc(what(n))}</span></span><span class="pt"><b>${byEp[n][id] ? '+' + byEp[n][id] : '0'}</b></span></div>`).join('')}</div>`
+        : `<div class="card">Their record starts after the premiere, <b>${esc(fmt(SEASON.lockAt))}</b>.</div>`}
+      <h2>${esc(tierById[p.tier].name)}: tier ${p.tier}</h2>
+      <p class="sub" style="font-size:13px;margin:0">${esc(tierById[p.tier].blurb)}</p>
+      <div class="standings">${tierMates.map((x, i) => `<a class="srow ${x.id === id ? 'me' : ''} ${x.outEp !== null ? 'gone' : ''}" href="#/cast/${x.id}"><span class="rk">${i + 1}</span>
+        <span class="nm"><b>${esc(x.name)}</b>${hasOwn ? `<span class="cell-sub">picked by ${ownPct(x.id)}%</span>` : ''}</span>${statusPill(x.id, x.outEp, x.how, lastShield(x.id))}<span class="pt"><b>${x.pts}</b></span></a>`).join('')}</div>
+      <p class="fine">${DISCLAIMER}</p>`,
+  });
+}
+
 function castleView() {
   const cast = castScores(S.results);
   const status = castStatus(S.results);
@@ -476,11 +534,11 @@ function castleView() {
         ${[['all', `All ${cast.length}`], ['in', 'Still in'], ['out', 'Out']].map(([k, l]) => `<button class="chip" data-action="cast-filter" data-id="${k}" aria-pressed="${f === k}">${l}</button>`).join('')}
       </div>
       <div class="standings">
-        ${list.map((p, i) => `<div class="srow ${p.outEp !== null ? 'gone' : ''}"><span class="rk">${i + 1}</span>${tierBadge(p.tier)}
-          <span class="nm"><b>${esc(p.name)}</b></span>${statusPill(p.id, p.outEp, p.how, lastShield(p.id))}
-          <span class="pt"><b>${p.pts}</b></span></div>`).join('') || '<div class="srow">No one here yet.</div>'}
+        ${list.map((p, i) => `<a class="srow ${p.outEp !== null ? 'gone' : ''}" href="#/cast/${p.id}"><span class="rk">${i + 1}</span>${tierBadge(p.tier)}
+          <span class="nm"><b>${esc(p.name)}</b>${S.board.ownership ? `<span class="cell-sub">picked by ${ownPct(p.id)}%</span>` : ''}</span>${statusPill(p.id, p.outEp, p.how, lastShield(p.id))}
+          <span class="pt"><b>${p.pts}</b></span></a>`).join('') || '<div class="srow">No one here yet.</div>'}
       </div>
-      <p class="sub" style="font-size:12px">Points before any captain bonus. Handy for picking replacements.</p>
+      <p class="sub" style="font-size:12px">Points before any captain bonus. Tap anyone for their episode-by-episode record.</p>
 
       <h2 style="margin-top:10px">The record</h2>
       ${eps.length ? `<p class="sub" style="font-size:13px">Missed an episode? Here's what happened, newest first.</p>

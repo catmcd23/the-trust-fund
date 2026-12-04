@@ -260,10 +260,21 @@ export function buildLeaderboard(teams, results, nowIso = new Date().toISOString
   const before = week ? resultsBeforeWeek(results, week) : null;
   const prev = before && loggedEpisodes(before).length ? Object.fromEntries(rankTeams(teams, before).map((t) => [t.uid, t])) : {};
   const weekBanished = new Set(week ? WEEKS.find((w) => w.week === week).episodes.flatMap((e) => results.episodes?.[e]?.banished || []) : []);
+  // How many teams picked each player (and captained them in the latest week).
+  const ownership = {};
+  const captained = {};
+  for (const t of teams) {
+    for (const id of Object.values(t.picks || {})) ownership[id] = (ownership[id] || 0) + 1;
+    const c = week ? captainFor(t, week, results) : null;
+    if (c) captained[c] = (captained[c] || 0) + 1;
+  }
   return {
     afterEpisode: lastEp,
     week,
     updatedAt: nowIso,
+    teamCount: teams.length,
+    ownership,
+    captained,
     rows: ranked.map((t) => ({
       uid: t.uid,
       name: t.displayName || 'Player',
