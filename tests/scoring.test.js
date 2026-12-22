@@ -7,7 +7,7 @@ import {
 
 const team = (extra = {}) => ({
   displayName: 'Test',
-  picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'whitney-leavitt', 4: 'taylor-hale', 5: 'jag-bains' },
+  picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'whitney-leavitt', 4: 'taylor-hale', 5: 'johnny-sibilly' },
   winnerPick: 'taylor-hale',
   captains: {},
   replacements: [],
@@ -17,7 +17,7 @@ const team = (extra = {}) => ({
 const results = {
   episodes: {
     1: { murdered: [], banished: [], shields: [] },
-    2: { murdered: [], banished: ['jag-bains'], shields: [] },
+    2: { murdered: [], banished: ['johnny-sibilly'], shields: [] },
     3: { murdered: ['cody-simpson'], banished: [], shields: ['taylor-hale'] },
   },
   season: {},
@@ -39,13 +39,13 @@ test('captain doubles the whole week, including both premiere episodes', () => {
 });
 
 test('banished captain earns nothing that episode, and nothing is subtracted', () => {
-  const s = scoreTeam(team({ captains: { 1: 'jag-bains' } }), results);
-  assert.equal(s.byPlayer['jag-bains'], 2);
+  const s = scoreTeam(team({ captains: { 1: 'johnny-sibilly' } }), results);
+  assert.equal(s.byPlayer['johnny-sibilly'], 2);
 });
 
 test('replacement counts from its first episode', () => {
   const t = team({ replacements: [{ tier: 5, playerId: 'jana-craig', fromEpisode: 3 }] });
-  assert.equal(rosterAt(t, 2)[5], 'jag-bains');
+  assert.equal(rosterAt(t, 2)[5], 'johnny-sibilly');
   assert.equal(rosterAt(t, 3)[5], 'jana-craig');
   assert.equal(scoreTeam(t, results).total, 16 + 1);
 });
@@ -85,7 +85,7 @@ test('captain and lock timing', () => {
   assert.equal(openWeek(new Date('2027-01-22T09:00:00-05:00')).week, 3);
   const now = new Date('2027-01-25T12:00:00-05:00');
   assert.equal(canSetCaptain(team(), 'taylor-hale', results, now), null);
-  assert.match(canSetCaptain(team(), 'jag-bains', results, now), /out/);
+  assert.match(canSetCaptain(team(), 'johnny-sibilly', results, now), /out/);
   assert.match(canSetCaptain(team(), 'chloe-kim', results, now), /not on your team/);
 });
 
@@ -111,10 +111,10 @@ test('Name the Traitors: +3 per correct guess, max 3 guesses, captain does not d
 test('Call the banishment: +2 if banished in that week, either premiere episode counts, quitting does not', () => {
   const r = { episodes: {
     1: { murdered: [], banished: [], shields: [] },
-    2: { murdered: [], banished: ['jag-bains'], shields: [] },
+    2: { murdered: [], banished: ['johnny-sibilly'], shields: [] },
     3: { murdered: [], banished: [], left: ['casey-wilson'], shields: [] },
   } };
-  const s = scoreTeam(team({ banishCalls: { 1: 'jag-bains', 2: 'casey-wilson' } }), r);
+  const s = scoreTeam(team({ banishCalls: { 1: 'johnny-sibilly', 2: 'casey-wilson' } }), r);
   assert.equal(s.bonus.banishHits, 1);
   assert.equal(s.bonus.banishPoints, 2);
 });
@@ -140,14 +140,14 @@ test('banishment calls only for players still in', async () => {
   const { canMakeCall } = await import('../js/scoring.js');
   const now = new Date('2027-01-25T12:00:00-05:00');
   assert.equal(canMakeCall('taylor-hale', results, now), null);
-  assert.match(canMakeCall('jag-bains', results, now), /already out/);
+  assert.match(canMakeCall('johnny-sibilly', results, now), /already out/);
 });
 
 test('leaderboard: movement, points this week, candles, banishment call', async () => {
   const { buildLeaderboard } = await import('../js/scoring.js');
   const r = { episodes: {
     1: { murdered: [], banished: [], shields: [] },
-    2: { murdered: [], banished: ['jag-bains'], shields: [] },
+    2: { murdered: [], banished: ['johnny-sibilly'], shields: [] },
     3: { murdered: ['bianca-del-rio'], banished: [], shields: ['taylor-hale'] },
   } };
   const a = team({ uid: 'a', displayName: 'A', banishCalls: { 2: 'cody-simpson' } });
@@ -164,7 +164,7 @@ test('leaderboard: movement, points this week, candles, banishment call', async 
 
 test('public snapshots only after lock, hide the upcoming week', async () => {
   const { buildPublicTeams, buildLeaderboard } = await import('../js/scoring.js');
-  const t = team({ uid: 'a', captains: { 1: 'taylor-hale', 2: 'kristin-chenoweth' }, banishCalls: { 2: 'jag-bains' }, traitorGuesses: ['q-burdette'] });
+  const t = team({ uid: 'a', captains: { 1: 'taylor-hale', 2: 'kristin-chenoweth' }, banishCalls: { 2: 'johnny-sibilly' }, traitorGuesses: ['q-burdette'] });
   const r = { episodes: { 1: { murdered: [], banished: [], shields: [] } }, traitors: ['q-burdette'] };
   assert.deepEqual(buildPublicTeams([t], r, null, '2027-01-10T12:00:00Z'), {});
   const snap = buildPublicTeams([t], r, buildLeaderboard([t], r), '2027-01-16T12:00:00Z').a;
@@ -180,13 +180,13 @@ test('cast scores: in the castle first, then most recently out', async () => {
   assert.equal(list[0].id, 'taylor-hale');           // 3 survives + shield
   assert.equal(list[0].pts, 6);
   const outs = list.filter((p) => p.outEp !== null).map((p) => p.id);
-  assert.deepEqual(outs, ['cody-simpson', 'jag-bains']);
+  assert.deepEqual(outs, ['cody-simpson', 'johnny-sibilly']);
 });
 
 test('captain carries over from the last week you picked one', async () => {
   const { captainFor, captainCarried, scoreTeam } = await import('../js/scoring.js');
   const team = {
-    picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'jag-bains' },
+    picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'johnny-sibilly' },
     captains: { 1: 'taylor-hale' },
   };
   const ep = (o = {}) => ({ murdered: [], banished: [], left: [], shields: [], ...o });
@@ -197,7 +197,7 @@ test('captain carries over from the last week you picked one', async () => {
   // Taylor doubled in episodes 1-3 (week 1 and the carried week 2): 3 x 2 = 6.
   assert.equal(scoreTeam(team, results).byPlayer['taylor-hale'], 6);
   // A new pick replaces the carry-over.
-  assert.equal(captainFor({ ...team, captains: { 1: 'taylor-hale', 3: 'jag-bains' } }, 4, results), 'jag-bains');
+  assert.equal(captainFor({ ...team, captains: { 1: 'taylor-hale', 3: 'johnny-sibilly' } }, 4, results), 'johnny-sibilly');
   // Banished in episode 2: no carry-over into week 3.
   const out = { episodes: { 1: ep(), 2: ep({ banished: ['taylor-hale'] }), 3: ep() } };
   assert.equal(captainFor(team, 3, out), null);
@@ -209,24 +209,24 @@ test('captain carries over from the last week you picked one', async () => {
 test('benchmarks: every possible team, the best five, and the weekly recap', async () => {
   const { benchmark, weekRecap, seasonBench } = await import('../js/scoring.js');
   const none = benchmark({}, 0);
-  assert.equal(none.total, 5 * 5 * 5 * 4 * 4);
+  assert.equal(none.total, 5 * 4 * 5 * 5 * 4);
   assert.equal(none.beaten, 0);
   const pts = { 'kristin-chenoweth': 4, 'bianca-del-rio': 1 };
   const b = benchmark(pts, 5);
   assert.equal(b.bestPts, 5);
   assert.ok(b.best.includes('kristin-chenoweth') && b.best.includes('bianca-del-rio'));
-  assert.equal(b.beaten, b.total - 5 * 4 * 4); // only teams with both Kristin and Bianca tie at 5
+  assert.equal(b.beaten, b.total - 5 * 5 * 4); // only teams with both Kristin and Bianca tie at 5
   const team = {
-    picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'jag-bains' },
+    picks: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'johnny-sibilly' },
     captains: { 1: 'taylor-hale' }, banishCalls: { 1: 'cody-simpson' },
   };
   const ep = (o = {}) => ({ murdered: [], banished: [], left: [], shields: [], ...o });
-  const results = { episodes: { 1: ep({ shields: ['taylor-hale'] }), 2: ep({ murdered: ['jag-bains'], banished: ['cody-simpson'] }) } };
+  const results = { episodes: { 1: ep({ shields: ['taylor-hale'] }), 2: ep({ murdered: ['johnny-sibilly'], banished: ['cody-simpson'] }) } };
   const r = weekRecap(team, results);
   assert.equal(r.week, 1);
   const taylor = r.players.find((p) => p.id === 'taylor-hale');
   assert.equal(taylor.pts, (1 + 3 + 1) * 2);
-  assert.deepEqual(r.players.find((p) => p.id === 'jag-bains').events, ['survived', 'murdered']);
+  assert.deepEqual(r.players.find((p) => p.id === 'johnny-sibilly').events, ['survived', 'murdered']);
   assert.equal(r.banish.hit, true);
   assert.equal(r.total, 10 + 2 + 2 + 2 + 1 + 2);
   const s = seasonBench(team, results);
@@ -254,9 +254,9 @@ test('recruited +3, Traitor win +15, shared wins pay everyone', () => {
 });
 
 test('murder calls: +3, never doubled, separate from banishment calls', () => {
-  const r = { episodes: { 3: { murdered: ['jag-bains'], banished: ['cody-simpson'], shields: [] } }, season: {} };
+  const r = { episodes: { 3: { murdered: ['johnny-sibilly'], banished: ['cody-simpson'], shields: [] } }, season: {} };
   const calls = (murder, banish) => scoreTeam(team({ murderCalls: { 2: murder }, banishCalls: { 2: banish } }), r).bonus;
-  assert.equal(calls('jag-bains', 'cody-simpson').total, 5);
-  assert.equal(calls('cody-simpson', 'jag-bains').total, 0);
-  assert.equal(calls('jag-bains', 'jag-bains').murderPoints, 3);
+  assert.equal(calls('johnny-sibilly', 'cody-simpson').total, 5);
+  assert.equal(calls('cody-simpson', 'johnny-sibilly').total, 0);
+  assert.equal(calls('johnny-sibilly', 'johnny-sibilly').murderPoints, 3);
 });

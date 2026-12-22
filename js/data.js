@@ -17,6 +17,7 @@ export const TIERS = [
 ];
 
 // Names only: no photos, logos or show imagery.
+// Every tier needs at least 4 players, or a 4-person draft league can't finish.
 export const PLAYERS = [
   { id: 'kristin-chenoweth', name: 'Kristin Chenoweth', tier: 1, knownFor: 'Broadway, TV and film' },
   { id: 'dominic-monaghan', name: 'Dominic Monaghan', tier: 1, knownFor: 'Actor, Lost' },
@@ -27,7 +28,7 @@ export const PLAYERS = [
   { id: 'bianca-del-rio', name: 'Bianca Del Rio', tier: 2, knownFor: "RuPaul's Drag Race" },
   { id: 'joey-graziadei', name: 'Joey Graziadei', tier: 2, knownFor: 'The Bachelor' },
   { id: 'rashad-jennings', name: 'Rashad Jennings', tier: 2, knownFor: 'Former NFL running back' },
-  { id: 'johnny-sibilly', name: 'Johnny Sibilly', tier: 2, knownFor: 'Actor, Hacks' },
+  { id: 'johnny-sibilly', name: 'Johnny Sibilly', tier: 5, knownFor: 'Actor, Hacks' },
   { id: 'iain-stirling', name: 'Iain Stirling', tier: 2, knownFor: 'Love Island narrator' },
 
   { id: 'gizelle-bryant', name: 'Gizelle Bryant', tier: 3, knownFor: 'RHOP' },
@@ -43,7 +44,7 @@ export const PLAYERS = [
 
   { id: 'boman-martinez-reid', name: 'Boman Martinez-Reid', tier: 5, knownFor: 'TikTok creator' },
   { id: 'emira-dspain', name: "Emira D'Spain", tier: 5, knownFor: 'Next Gen NYC' },
-  { id: 'jag-bains', name: 'Jag Bains', tier: 5, knownFor: 'Big Brother winner' },
+  { id: 'jag-bains', name: 'Jag Bains', tier: 4, knownFor: 'Big Brother winner' },
   { id: 'jana-craig', name: 'JaNa Craig', tier: 5, knownFor: 'Love Island USA' },
 ];
 

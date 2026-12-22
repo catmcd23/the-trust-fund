@@ -96,19 +96,19 @@ test('draft teams score like classic teams, with bonus calls from the classic te
   let { draft } = startDraft(league(['a', 'b']), BEFORE, fixedOrder);
   while (draft.status === 'drafting') draft = applyPick(draft, draft.turnUid, autoChoice(draft, draft.turnUid), BEFORE).draft;
   const lg = { ...league(['a', 'b']), draft, swaps: [] };
-  const tA = draftTeamFor(lg, 'a', { captains: { 1: draft.teams.a[1] }, classic: { banishCalls: { 1: 'jag-bains' } } });
-  const results = { episodes: { 1: { murdered: [], banished: [], shields: [] }, 2: { murdered: [], banished: ['jag-bains'], shields: [] } } };
+  const tA = draftTeamFor(lg, 'a', { captains: { 1: draft.teams.a[1] }, classic: { banishCalls: { 1: 'johnny-sibilly' } } });
+  const results = { episodes: { 1: { murdered: [], banished: [], shields: [] }, 2: { murdered: [], banished: ['johnny-sibilly'], shields: [] } } };
   const s = scoreTeam(tA, results);
   assert.equal(s.bonus.banishPoints, 2);
   assert.ok(s.playerPoints >= 10);
   assert.deepEqual(neededTiers(draft, 'a'), []);
-  assert.equal(available(draft, 4).length, 2);
+  assert.equal(available(draft, 4).length, 3);
 });
 
 test('draft league standings use draft teams and main-team calls', async () => {
   const { buildLeagueBoard } = await import('../js/draft.js');
   const league = { draft: { status: 'done', order: ['a', 'b'], teams: {
-    a: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'jag-bains' },
+    a: { 1: 'kristin-chenoweth', 2: 'bianca-del-rio', 3: 'gizelle-bryant', 4: 'taylor-hale', 5: 'johnny-sibilly' },
     b: { 1: 'dominic-monaghan', 2: 'joey-graziadei', 3: 'cynthia-bailey', 4: 'michele-fitzgerald', 5: 'jana-craig' },
   } }, names: { a: 'A', b: 'B' } };
   const results = { episodes: { 1: { murdered: ['dominic-monaghan'], banished: [], left: [], shields: ['kristin-chenoweth'] } } };
@@ -117,4 +117,10 @@ test('draft league standings use draft teams and main-team calls', async () => {
   assert.equal(lb.rows[0].uid, 'a');
   assert.ok(lb.rows[0].total > lb.rows[1].total);
   assert.equal(buildLeagueBoard({ draft: { status: 'drafting' } }, {}, {}, results), null);
+});
+
+test('every tier has enough players for a full draft league', async () => {
+  const { PLAYERS, TIERS } = await import('../js/data.js');
+  const { DRAFT_MAX } = await import('../js/draft.js');
+  for (const t of TIERS) assert.ok(PLAYERS.filter((p) => p.tier === t.id).length >= DRAFT_MAX, `${t.name} has too few players`);
 });

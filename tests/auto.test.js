@@ -13,7 +13,7 @@ test('aired but unlogged episodes, with a 2-hour buffer', () => {
 
 test('saves clean results', () => {
   const r = validateExtraction({ episodes: [
-    ep(1, { banished: ['jag-bains'] }),
+    ep(1, { banished: ['johnny-sibilly'] }),
     ep(2, { murdered: ['cody-simpson'], shields: ['taylor-hale'] }),
   ] }, empty, [1, 2]);
   assert.deepEqual(r.problems, []);
@@ -21,21 +21,21 @@ test('saves clean results', () => {
 });
 
 test('stops at an episode that is not on Wikipedia yet', () => {
-  const r = validateExtraction({ episodes: [ep(1, { banished: ['jag-bains'] }), { episode: 2, reported: false }] }, empty, [1, 2]);
+  const r = validateExtraction({ episodes: [ep(1, { banished: ['johnny-sibilly'] }), { episode: 2, reported: false }] }, empty, [1, 2]);
   assert.deepEqual(Object.keys(r.save), ['1']);
   assert.match(r.notes.join(), /Episode 2 isn't on Wikipedia/);
 });
 
 test('rejects unknown names, players already out, and shields on murdered players', () => {
   assert.match(validateExtraction({ episodes: [ep(1, { murdered: ['alan-cumming'] })] }, empty, [1]).problems[0], /unknown player/);
-  const after = { episodes: { 1: { murdered: [], banished: ['jag-bains'], shields: [] } } };
-  assert.match(validateExtraction({ episodes: [ep(2, { murdered: ['jag-bains'] })] }, after, [2]).problems[0], /already out/);
+  const after = { episodes: { 1: { murdered: [], banished: ['johnny-sibilly'], shields: [] } } };
+  assert.match(validateExtraction({ episodes: [ep(2, { murdered: ['johnny-sibilly'] })] }, after, [2]).problems[0], /already out/);
   assert.match(validateExtraction({ episodes: [ep(1, { murdered: ['chloe-kim'], shields: ['chloe-kim'] })] }, empty, [1]).problems[0], /shield but was murdered/);
   assert.deepEqual(validateExtraction({ episodes: [ep(1, { murdered: ['chloe-kim'], shields: ['chloe-kim'] })] }, empty, [1]).save, {});
 });
 
 test('a problem in one episode stops later episodes from saving', () => {
-  const r = validateExtraction({ episodes: [ep(1, { banished: ['nobody'] }), ep(2, { banished: ['jag-bains'] })] }, empty, [1, 2]);
+  const r = validateExtraction({ episodes: [ep(1, { banished: ['nobody'] }), ep(2, { banished: ['johnny-sibilly'] })] }, empty, [1, 2]);
   assert.deepEqual(r.save, {});
 });
 
@@ -58,9 +58,9 @@ test('reads JSON even with extra text around it', () => {
 });
 
 test('summary names players and says how to fix', () => {
-  const s = summarize(validateExtraction({ episodes: [ep(1, { banished: ['jag-bains'] })] }, empty, [1]), 'https://thetrustfund.app');
+  const s = summarize(validateExtraction({ episodes: [ep(1, { banished: ['johnny-sibilly'] })] }, empty, [1]), 'https://thetrustfund.app');
   assert.equal(s.title, 'Results saved: episode 1');
-  assert.match(s.body, /Banished: Jag Bains/);
+  assert.match(s.body, /Banished: Johnny Sibilly/);
   assert.match(s.body, /admin\.html/);
 });
 

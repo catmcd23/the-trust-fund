@@ -273,6 +273,8 @@ function tiersIntroView() {
   });
 }
 
+// Drop any saved pick whose player has since moved to another tier.
+const validPicks = (picks) => Object.fromEntries(Object.entries(picks || {}).filter(([tier, id]) => playerById[id]?.tier === Number(tier)));
 const LAST_STEP = TIERS.length + 1;
 const windowIcon = (lit, cur) => `<svg viewBox="0 0 30 44" aria-hidden="true"><path d="M2 42V16a13 13 0 0 1 26 0v26z" fill="${lit ? '#FFB08A' : '#1E2860'}" stroke="${cur ? '#FFFFFF' : lit ? '#FFB08A' : '#6776C8'}" stroke-width="${cur ? 3 : 2}"/></svg>`;
 const playerRow = (p, attrs, on = false, note = p.knownFor) => `<button class="player" ${attrs} aria-pressed="${on}">${tile(p.id, 'lg')}
@@ -283,7 +285,7 @@ function pickView() {
     const t = S.team;
     S.draft = {
       tier: 1,
-      picks: { ...(t?.picks || {}) },
+      picks: validPicks(t?.picks),
       winnerPick: t?.winnerPick || '',
       traitorGuesses: [...(t?.traitorGuesses || [])],
       displayName: t?.displayName || (S.user.name || '').split(' ')[0] || '',
@@ -860,7 +862,7 @@ function teamView() {
     options: (tier) => eligibleReplacements(t, tier, S.results, n),
     acts: { captain: 'captain', replace: 'replace' },
     noOne: 'No one is left in this tier.',
-    top: `${S.joinLeague ? joinCard() : ''}${locked ? '' : '<a href="#/pick" class="btn block">Change my picks</a>'}`,
+    top: `${S.joinLeague ? joinCard() : ''}${!locked && Object.keys(validPicks(t.picks)).length < TIERS.length ? '<div class="card tint pink stack"><h2>One of your picks changed tiers</h2><span>Tap below to choose someone new before the premiere.</span></div>' : ''}${locked ? '' : '<a href="#/pick" class="btn block">Change my picks</a>'}`,
     bottom: `${openWeek(n) ? `<section class="card stack"><h2>Never miss a captain</h2><span>Add a Thursday 7 p.m. ET reminder to your calendar, every week until the finale.</span>
         <button class="btn block" data-action="calendar">Add reminders to my calendar</button><span class="sub">This downloads a calendar file. We don't send notifications.</span></section>` : ''}
       ${!isStandalone() && !a2hsDismissed() ? `<section class="card stack"><h2>Put it on your home screen</h2>
