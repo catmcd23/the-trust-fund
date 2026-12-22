@@ -173,6 +173,7 @@ export function draftTeamFor(league, uid, { captains = {}, classic = null } = {}
     replacements: (league?.swaps || []).filter((s) => s.uid === uid).map(({ tier, playerId, fromEpisode }) => ({ tier, playerId, fromEpisode })),
     captains,
     banishCalls: classic?.banishCalls || {},
+    murderCalls: classic?.murderCalls || {},
     traitorGuesses: classic?.traitorGuesses || [],
     winnerPick: classic?.winnerPick || null,
   };

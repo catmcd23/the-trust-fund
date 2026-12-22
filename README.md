@@ -9,7 +9,7 @@ An unofficial fan project, not affiliated with Peacock, NBCUniversal or the show
 1. Before the premiere (Thu, Jan 14, 2027, 9 p.m. ET), pick 5 players, one from each of 5 tiers, plus a "who wins" call for the tiebreaker.
 2. Pick a captain each week. The captain scores double. If you skip a week, last week's captain carries over (unless they're out).
 3. If a player is murdered, banished or leaves, pick a replacement from the same tier. They score from the next episode. **3 replacements per season**; after that the chair stays empty.
-4. Bonus calls: before the premiere, name up to 3 Traitors (+3 each one right). Each week, call who gets banished at the round table (+2 if right).
+4. Bonus calls: before the premiere, name up to 3 Traitors (+3 each one right). Each week, call who gets banished (+2 if right) and who gets murdered (+3 if right).
 
 | Event | Points |
 |---|---|
@@ -19,10 +19,13 @@ An unofficial fan project, not affiliated with Peacock, NBCUniversal or the show
 | Win the season | +10 |
 | Each Traitor you name correctly | +3 |
 | Correct weekly banishment call | +2 |
+| Correct weekly murder call | +3 |
+| Recruited as a Traitor | +3 |
+| Win the season as a Traitor | +15 (instead of +10) |
 
 No negative points. The captain doubles their own points, not bonus calls. Everyone is on the main leaderboard. Anyone can start a private league with an invite link. Each fan has one team that counts in every league.
 
-**Draft leagues** (optional, 2–4 friends): a snake draft where nobody shares a player. One pick per tier, random order that snakes back (1-2-3-4, 4-3-2-1), a pick timer the league owner chooses (1, 4, 8 or 12 hours), then the best player left is auto-picked. The draft must finish before the premiere (anything left is auto-picked at lock). Each person gets a separate draft team with its own captains and 3 replacements, from players nobody in that league has. Banishment calls, Traitor guesses and the winner call come from the main team. Standings are for that league only.
+**Draft leagues** (optional, 2–4 friends): a snake draft where nobody shares a player. One pick per tier, random order that snakes back (1-2-3-4, 4-3-2-1), a pick timer the league owner chooses (1, 4, 8 or 12 hours), then the best player left is auto-picked. The draft must finish before the premiere (anything left is auto-picked at lock). Each person gets a separate draft team with its own captains and 3 replacements, from players nobody in that league has. Weekly calls, Traitor guesses and the winner call come from the main team. Standings are for that league only.
 
 ## Try it now (demo mode)
 
@@ -43,7 +46,7 @@ Open http://localhost:8000/?demo. Useful in demo mode:
 | Path | What it is |
 |---|---|
 | `index.html`, `js/app.js` | The game: sign-in with 18+ check, pick your team, my team and captain, leagues |
-| `admin.html`, `js/admin.js` | Log each episode's results (murdered, banished, shields, finale) |
+| `admin.html`, `js/admin.js` | Log each episode's results (murdered, banished, shields, recruits, finale) |
 | `privacy.html` | Privacy policy. Contact: ttf-support@googlegroups.com. Promises deletion of all game data 90 days after the finale (about June 16, 2027). |
 | `js/data.js` | Cast, tiers and episode schedule. Edit this to move players between tiers. |
 | `js/scoring.js` | All game rules and scoring, with no UI. |
@@ -56,7 +59,7 @@ Open http://localhost:8000/?demo. Useful in demo mode:
 | `scripts/build-rules.js` | Builds `firestore.rules` so lock times always match the schedule |
 | `og-image.png` | The preview card shown when the link is shared in a chat |
 | `tests/` | Scoring tests: `npm test` (Node 20+) |
-| `fonts/` | Self-hosted Inter and Bricolage Grotesque (SIL Open Font License 1.1, via Fontsource) |
+| `fonts/` | Self-hosted Gloock and Figtree (SIL Open Font License 1.1, via Fontsource) |
 
 No build step: plain HTML, CSS and JavaScript modules.
 
@@ -92,7 +95,7 @@ Teams are private so nobody can see anyone else's upcoming captain. The leaderbo
 `.github/workflows/results.yml` runs the morning after each episode (Friday 8 a.m. ET, retrying Friday afternoon and Saturday morning). It:
 
 1. finds episodes that have aired but have no results,
-2. reads the season's Wikipedia article and uses Claude to pull out who was murdered, banished (or left) and who won a shield,
+2. reads the season's Wikipedia article and uses Claude to pull out who was murdered, banished (or left) who won a shield and who was recruited,
 3. checks it against the cast and the game so far (real names only, nobody out twice, a sensible number out, finalists still in the game). Anything that doesn't add up is **not saved**,
 4. saves the results, rebuilds the leaderboard, and opens a GitHub issue with what it saved. GitHub emails you the issue.
 
@@ -111,7 +114,7 @@ Logic lives in `scripts/lib/auto.js` (tested in `tests/auto.test.js`); the job i
 
 ## Logging results by hand (backup, about 5 minutes)
 
-Open `admin.html`, the next episode is selected automatically. Mark who was murdered or banished and who won a shield, then Save. Saving rebuilds the leaderboard. For the finale, also tick the finalists and pick the winner. Re-saving an episode fixes mistakes and recalculates everyone's scores.
+Open `admin.html`, the next episode is selected automatically. Mark who was murdered or banished and who won a shield, then Save. Saving rebuilds the leaderboard. For the finale, also tick the finalists and every winner (shared wins pay each winner in full). Re-saving an episode fixes mistakes and recalculates everyone's scores.
 
 Right after the premiere starts, click **Rebuild leaderboard** once so everyone's team appears on it.
 

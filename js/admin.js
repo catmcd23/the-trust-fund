@@ -3,7 +3,7 @@
 // Access is enforced by firestore.rules (admins/{uid} must exist), not by this page.
 
 import { PLAYERS, WEEKS, FINALE_EPISODE, playerById } from './data.js';
-import { castStatus, loggedEpisodes, buildLeaderboard, buildPublicTeams } from './scoring.js';
+import { castStatus, winnersOf, loggedEpisodes, buildLeaderboard, buildPublicTeams } from './scoring.js';
 import { buildLeagueBoard } from './draft.js';
 import { getStore, DEMO, now } from './store.js';
 
@@ -17,7 +17,7 @@ const S = { store: null, user: null, admin: false, results: { episodes: {}, seas
 function shell(body) {
   root.innerHTML = `
     ${DEMO ? '<div class="demo-bar">Demo mode: results are saved in this browser only.</div>' : ''}
-    <header class="top"><div class="brand"><a class="wordmark" href="./">the trust fund<span>.</span></a><span class="meta">Admin</span></div>
+    <header class="top"><div class="brand"><a class="wordmark" href="./">The Trust Fund</a><span class="meta">Admin</span></div>
       <h1>Log results</h1></header>
     <main>${S.msg ? `<p class="error" role="status">${esc(S.msg)}</p>` : ''}${body}</main>`;
 }
@@ -46,24 +46,24 @@ function render() {
         <option value="murdered" ${v === 'murdered' ? 'selected' : ''}>Murdered</option>
         <option value="banished" ${v === 'banished' ? 'selected' : ''}>Banished</option>
         <option value="left" ${v === 'left' ? 'selected' : ''}>Left the game</option></select></td>
-      <td class="num"><input type="checkbox" name="shield-${p.id}" aria-label="${esc(p.name)} won a shield" ${existing.shields?.includes(p.id) ? 'checked' : ''} style="width:22px;height:22px;accent-color:#e8b04b"></td></tr>`;
+      <td class="num"><input type="checkbox" name="shield-${p.id}" aria-label="${esc(p.name)} won a shield" ${existing.shields?.includes(p.id) ? 'checked' : ''} class="tick"></td>
+      <td class="num"><input type="checkbox" name="recruited-${p.id}" aria-label="${esc(p.name)} was recruited as a Traitor" ${existing.recruited?.includes(p.id) ? 'checked' : ''} class="tick"></td></tr>`;
   }).join('');
 
   const finale = isFinale ? `
     <div class="card stack">
       <h2>Finale</h2>
-      <p class="sub">Tick everyone who made the final, then pick the winner.</p>
+      <p class="sub">Tick everyone who made the final, then everyone who won. If they shared the win, tick them all. A Traitor who wins gets 15 instead of 10.</p>
       ${stillIn.map((p) => `<label class="check"><input type="checkbox" name="finalist-${p.id}" ${season.finalists?.includes(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}
-      <label class="field">Winner
-        <select name="winner"><option value="">Not decided yet</option>
-        ${stillIn.map((p) => `<option value="${p.id}" ${season.winner === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <h2>Winners</h2>
+      ${stillIn.map((p) => `<label class="check"><input type="checkbox" name="winner-${p.id}" ${winnersOf(season).includes(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('')}
     </div>` : '';
 
   shell(`
     <label class="field">Episode <select data-action="episode">${epOptions}</select></label>
     <p class="sub">${stillIn.length} players went into this episode. Everyone left on "Survived" gets +1.</p>
     <form class="stack" data-form="results">
-      <table><thead><tr><th scope="col">Player</th><th scope="col">Result</th><th scope="col" class="num">Shield</th></tr></thead>
+      <table><thead><tr><th scope="col">Player</th><th scope="col">Result</th><th scope="col" class="num">Shield</th><th scope="col" class="num">Recruit</th></tr></thead>
         <tbody>${rows}</tbody></table>
       ${finale}
       <button class="btn primary block" type="submit">Save episode ${ep}</button>
@@ -133,7 +133,7 @@ function leaguesSection(leagues, teams) {
       return `<div class="row" style="border-top:1px solid #0002;padding-top:10px;gap:10px;align-items:flex-start">
         <div style="min-width:0"><b>${esc(l.name)}</b>
           <div class="cell-sub">${type} · ${(l.members || []).length} member${(l.members || []).length === 1 ? '' : 's'} · started by ${esc(owner)}</div></div>
-        <button class="btn" style="flex:none;color:#C21F3A" data-action="delete-league" data-id="${esc(l.id)}">Delete</button></div>`;
+        <button class="btn" style="flex:none" data-action="delete-league" data-id="${esc(l.id)}">Delete</button></div>`;
     }).join('') || '<p class="sub">No leagues match.</p>'}
     ${leagues.length > 50 && !q ? '<p class="sub">Showing 50. Search to find others.</p>' : ''}
     <p class="sub" style="font-size:12px">Deleting a league removes it for everyone in it. Their teams and points aren't affected.</p>
@@ -203,10 +203,11 @@ root.addEventListener('submit', async (e) => {
     }
     return render();
   }
-  const data = { murdered: [], banished: [], left: [], shields: [] };
+  const data = { murdered: [], banished: [], left: [], shields: [], recruited: [] };
   for (const [k, v] of f.entries()) {
     if (k.startsWith('fate-') && v !== 'in') data[v].push(k.slice(5));
     if (k.startsWith('shield-')) data.shields.push(k.slice(7));
+    if (k.startsWith('recruited-')) data.recruited.push(k.slice(10));
   }
   const both = data.shields.filter((id) => data.murdered.includes(id));
   if (both.length && !confirm(`${both.map((id) => playerById[id].name).join(', ')} won a shield but is marked murdered. Save anyway?`)) return;
@@ -215,7 +216,8 @@ root.addEventListener('submit', async (e) => {
     results.episodes = { ...results.episodes, [S.ep]: data };
     if (S.ep === FINALE_EPISODE) {
       const finalists = [...f.keys()].filter((k) => k.startsWith('finalist-')).map((k) => k.slice(9));
-      results.season = { finalists, winner: f.get('winner') || null };
+      const winners = [...f.keys()].filter((k) => k.startsWith('winner-')).map((k) => k.slice(7));
+      results.season = { finalists: [...new Set([...finalists, ...winners])], winners };
     }
     await S.store.saveResults(results);
     S.results = results;

@@ -137,10 +137,10 @@ test('only 3 replacements per season', async () => {
 });
 
 test('banishment calls only for players still in', async () => {
-  const { canCallBanishment } = await import('../js/scoring.js');
+  const { canMakeCall } = await import('../js/scoring.js');
   const now = new Date('2027-01-25T12:00:00-05:00');
-  assert.equal(canCallBanishment('taylor-hale', results, now), null);
-  assert.match(canCallBanishment('jag-bains', results, now), /already out/);
+  assert.equal(canMakeCall('taylor-hale', results, now), null);
+  assert.match(canMakeCall('jag-bains', results, now), /already out/);
 });
 
 test('leaderboard: movement, points this week, candles, banishment call', async () => {
@@ -227,9 +227,36 @@ test('benchmarks: every possible team, the best five, and the weekly recap', asy
   const taylor = r.players.find((p) => p.id === 'taylor-hale');
   assert.equal(taylor.pts, (1 + 3 + 1) * 2);
   assert.deepEqual(r.players.find((p) => p.id === 'jag-bains').events, ['survived', 'murdered']);
-  assert.equal(r.callHit, true);
+  assert.equal(r.banish.hit, true);
   assert.equal(r.total, 10 + 2 + 2 + 2 + 1 + 2);
   const s = seasonBench(team, results);
   assert.equal(s.mine, 2 + 2 + 2 + 5 + 1);
   assert.equal(s.picks.find((p) => p.id === 'taylor-hale').rank, 1);
+});
+
+test('recruited +3, Traitor win +15, shared wins pay everyone', () => {
+  const t = team({ captains: {}, winnerPick: 'chloe-kim' });
+  const five = Object.values(t.picks);
+  const [a, b] = five;
+  const base = { episodes: { 11: { murdered: [], banished: [], shields: [] } }, season: { finalists: [a, b], winners: [a, b] } };
+  const plain = scoreTeam(t, base);
+  assert.equal(plain.byPlayer[a], 1 + 5 + 10);
+  assert.equal(plain.byPlayer[b], 1 + 5 + 10);
+  // The same finale, but one of them was a Traitor from the start.
+  assert.equal(scoreTeam(t, { ...base, traitors: [a] }).byPlayer[a], 1 + 5 + 15);
+  // Recruited mid-season: +3 that episode, and the Traitor win later.
+  const rec = { ...base, episodes: { 4: { recruited: [b] }, 11: base.episodes[11] } };
+  assert.equal(scoreTeam(t, rec).byPlayer[b], (1 + 3) + (1 + 5 + 15));
+  // Naming any of the winners counts; the older single-winner format still works.
+  assert.equal(scoreTeam({ ...t, winnerPick: b }, base).correctWinner, true);
+  assert.equal(scoreTeam({ ...t, winnerPick: a }, { ...base, season: { winner: a } }).correctWinner, true);
+  assert.equal(scoreTeam({ ...t, winnerPick: 'nobody' }, base).correctWinner, false);
+});
+
+test('murder calls: +3, never doubled, separate from banishment calls', () => {
+  const r = { episodes: { 3: { murdered: ['jag-bains'], banished: ['cody-simpson'], shields: [] } }, season: {} };
+  const calls = (murder, banish) => scoreTeam(team({ murderCalls: { 2: murder }, banishCalls: { 2: banish } }), r).bonus;
+  assert.equal(calls('jag-bains', 'cody-simpson').total, 5);
+  assert.equal(calls('cody-simpson', 'jag-bains').total, 0);
+  assert.equal(calls('jag-bains', 'jag-bains').murderPoints, 3);
 });

@@ -17,7 +17,7 @@ test('saves clean results', () => {
     ep(2, { murdered: ['cody-simpson'], shields: ['taylor-hale'] }),
   ] }, empty, [1, 2]);
   assert.deepEqual(r.problems, []);
-  assert.deepEqual(r.save[2], { murdered: ['cody-simpson'], banished: [], left: [], shields: ['taylor-hale'] });
+  assert.deepEqual(r.save[2], { murdered: ['cody-simpson'], banished: [], left: [], shields: ['taylor-hale'], recruited: [] });
 });
 
 test('stops at an episode that is not on Wikipedia yet', () => {
@@ -47,7 +47,7 @@ test('players who leave another way count as out', () => {
 
 test('finale needs finalists still in the game and a winner among them', () => {
   const ok = validateExtraction({ episodes: [ep(11)], finale: { reported: true, finalists: ['taylor-hale', 'chloe-kim'], winner: 'taylor-hale' } }, empty, [11]);
-  assert.deepEqual(ok.season, { finalists: ['taylor-hale', 'chloe-kim'], winner: 'taylor-hale' });
+  assert.deepEqual(ok.season, { finalists: ['taylor-hale', 'chloe-kim'], winners: ['taylor-hale'] });
   const bad = validateExtraction({ episodes: [ep(11)], finale: { reported: true, finalists: ['taylor-hale'], winner: 'chloe-kim' } }, empty, [11]);
   assert.equal(bad.season, null);
   assert.deepEqual(bad.save, {});
@@ -72,4 +72,16 @@ test('saves the original Traitors once, and rejects a bad list', () => {
   assert.match(bad.problems.join(), /Traitors list/);
   const already = validateExtraction({ original_traitors: ['chloe-kim'], episodes: [ep(2)] }, { episodes: { 1: {} }, traitors: ['taylor-hale'] }, [2]);
   assert.equal(already.traitors, null);
+});
+
+test('recruits and shared wins are read and checked', () => {
+  const r = validateExtraction({
+    original_traitors: ['casey-wilson'],
+    episodes: [ep(1, { recruited: ['q-burdette', 'casey-wilson'] })],
+  }, empty, [1]);
+  assert.deepEqual(r.save[1].recruited, ['q-burdette']); // an original Traitor can't be recruited
+  const shared = validateExtraction({ episodes: [ep(11)], finale: { reported: true, finalists: ['taylor-hale', 'chloe-kim'], winners: ['taylor-hale', 'chloe-kim'] } }, empty, [11]);
+  assert.deepEqual(shared.season.winners, ['taylor-hale', 'chloe-kim']);
+  const none = validateExtraction({ episodes: [ep(11)], finale: { reported: true, finalists: ['taylor-hale'], winners: [] } }, empty, [11]);
+  assert.match(none.problems.join(' '), /no winner found/);
 });

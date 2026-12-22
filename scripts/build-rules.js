@@ -27,7 +27,7 @@ service cloud.firestore {
     // Picks, the winner call and Traitor guesses lock at the premiere: ${SEASON.lockAt}.
     function beforeLock() { return request.time < timestamp.value(${ms(SEASON.lockAt)}); }
 
-    // The only week whose captain (and banishment call) can still be set: the first one that hasn't aired.
+    // The only week whose captain (and banishment and murder calls) can still be set: the first one that hasn't aired.
     function openWeek() {
       return ${openWeek};
     }
@@ -36,6 +36,9 @@ service cloud.firestore {
     }
     function banishCallChanges() {
       return request.resource.data.get('banishCalls', {}).diff(resource.data.get('banishCalls', {})).affectedKeys();
+    }
+    function murderCallChanges() {
+      return request.resource.data.get('murderCalls', {}).diff(resource.data.get('murderCalls', {})).affectedKeys();
     }
     function limitsOk() {
       return request.resource.data.get('replacements', []).size() <= ${MAX_REPLACEMENTS}
@@ -65,6 +68,7 @@ service cloud.firestore {
         && limitsOk()
         && captainChanges().hasOnly([openWeek()])
         && banishCallChanges().hasOnly([openWeek()])
+        && murderCallChanges().hasOnly([openWeek()])
         && !changedKeys().hasAny(['hidden'])
         && (beforeLock() || !changedKeys().hasAny(['picks', 'winnerPick', 'traitorGuesses', 'displayName', 'createdAt'])))
         // The admin can rename a team or hide it from the public leaderboard, nothing else.

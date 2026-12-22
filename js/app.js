@@ -2,9 +2,10 @@ import { SEASON, TIERS, PLAYERS, WEEKS, FINALE_EPISODE, playerById, tierById } f
 import {
   POINTS, scoreTeam, rosterAt, castStatus, isOutBefore, isLocked, openWeek, nextEpisode, loggedEpisodes,
   weekOfEpisode, validatePicks, canSetCaptain, eligibleReplacements, addReplacement,
-  canCallBanishment, replacementsLeft, captainFor, captainCarried, weekRecap, seasonBench, castPointsByEpisode, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
+  canMakeCall, winnersOf, allTraitors, replacementsLeft, captainFor, captainCarried, weekRecap, seasonBench, castPointsByEpisode, validateTraitorGuesses, MAX_REPLACEMENTS, TRAITOR_GUESSES, castScores,
 } from './scoring.js';
 import { getStore, now, DEMO } from './store.js';
+import { castleArt, towerArt, heroArt, ridgeArt, portrait, tile, draw, colorOf } from './art.js';
 import { pollFor, pollOptions, pollAnswer } from './polls.js';
 import {
   isDraft, DRAFT_MAX, DRAFT_MIN, PICK_HOURS, DEFAULT_PICK_HOURS, totalPicks, turnFor, neededTiers, available,
@@ -15,7 +16,7 @@ const app = document.getElementById('app');
 const S = {
   store: null, user: null, profile: null, team: null, board: { rows: [] }, leagues: [], admin: false,
   results: { episodes: {}, season: {} },
-  draft: null, tab: null, boardFrom: 'leagues', friends: {}, draftCaps: {}, leagueBoards: {}, teamCtx: 'classic', draftTier: null, draftConfirm: null, castFilter: 'all', rulesTab: 'game', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
+  draft: null, tab: null, boardFrom: 'leagues', friends: {}, draftCaps: {}, leagueBoards: {}, teamCtx: 'classic', draftTier: null, draftConfirm: null, castFilter: 'all', castAll: false, rulesTab: 'points', replacingTier: null, joinLeague: null, ageChecked: false, msg: '', busy: false,
 };
 
 // ---- Helpers -------------------------------------------------------------
@@ -24,7 +25,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const nameOf = (id) => playerById[id]?.name || '—';
 const fmt = (iso) => new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York',
-}).format(new Date(iso)) + ' ET';
+}).format(new Date(iso)).replace(':00', '').replace(/\s([AP]M)/, '\u00a0$1\u00a0ET');
+const fmtDay = (iso) => new Intl.DateTimeFormat('en-US', { month: 'long', day: 'numeric', timeZone: 'America/New_York' }).format(new Date(iso));
+const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const plus = (n) => `<span class="pts-sign">+</span>${n || 0}`;
+const epLabel = (w) => (w.episodes.length > 1 ? `episodes ${w.episodes.join(' and ')}` : `episode ${w.episodes[0]}`);
+const OUT_WORD = { murdered: 'Murdered', banished: 'Banished', left: 'Left the game' };
 const route = () => (location.hash.replace(/^#\/?/, '') || (S.user ? (joinId() ? 'leagues' : 'team') : (joinId() ? 'invite' : 'home'))).split('?')[0];
 const go = (r) => { if (route() === r) render(); else location.hash = '#/' + r; };
 const joinId = () => new URLSearchParams(location.search).get('join');
@@ -32,22 +38,6 @@ const joinName = () => (new URLSearchParams(location.search).get('n') || '').sli
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const inviteLink = (id, name) => `${location.origin}${location.pathname}?join=${encodeURIComponent(id)}${name ? `&n=${encodeURIComponent(name)}` : ''}`;
 
-const icons = {
-  team: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c2 .8 3.2 2.6 3.5 5.2"/></svg>',
-  everyone: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 01-10 0V4zM7 6H4v2a3 3 0 003 3M17 6h3v2a3 3 0 01-3 3"/></svg>',
-  leagues: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><circle cx="12" cy="2.8" r="1.4"/><circle cx="12" cy="21.2" r="1.4"/><circle cx="2.8" cy="12" r="1.4"/><circle cx="21.2" cy="12" r="1.4"/></svg>',
-  rules: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6"/></svg>',
-  castle: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V8h3v2h3V8h2v2h2V8h2v2h3V8h3v13"/><path d="M10 21v-5a2 2 0 014 0v5"/><path d="M3 21h18"/></svg>',
-  crown: '<svg width="22" height="20" viewBox="0 0 24 24" fill="#FFB320" stroke="#2A1B10" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/></svg>',
-  dagger: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#C21F3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2 3v9h-4V5z"/><path d="M8 14h8M12 14v7"/></svg>',
-  door: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8E1229" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V7a7 7 0 0114 0v14"/><path d="M3 21h18"/></svg>',
-  shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#0B7A52" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></svg>',
-  target: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#C21F3A" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v4M12 16v4M4 12h4M16 12h4"/></svg>',
-  lock: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2A1B10" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>',
-  calendar: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#C21F3A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M12 14v3l2 1"/></svg>',
-  home: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V9l8-6 8 6v12"/><path d="M4 9h16M9 21v-6h6v6"/></svg>',
-  check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFF5E4" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
-};
 
 const myName = () => (S.team?.displayName || (S.user?.name || '').split(' ')[0] || 'Player').slice(0, 24);
 
@@ -112,21 +102,23 @@ async function act(fn) {
 
 // ---- Layout --------------------------------------------------------------
 
-function layout({ title, sub = '', meta = SEASON.label, body, nav = true, bare = false }) {
+function layout({ title, sub = '', meta = SEASON.label, body, nav = true, bare = false, sky = false }) {
   const r = route();
-  const link = (to, label) => `<a href="#/${to}" ${r === to || (to === S.boardFrom && r.startsWith('player/')) || (to === 'castle' && r.startsWith('cast/')) ? 'aria-current="page"' : ''}>${icons[to]}${label}</a>`;
+  const inLeagues = ['everyone', 'leagues'].includes(r) || r.startsWith('player/');
+  const link = (to, label, on = r === to) => `<a href="#/${to}" ${on ? 'aria-current="page"' : ''}>${label}</a>`;
   const right = S.user ? `<span class="meta">${esc(meta)}</span>` : (r === 'join' ? '' : '<a class="signin-link" href="#/join">Sign in</a>');
+  S.sky = sky;
   return `
     ${DEMO ? '<div class="demo-bar">Demo mode: everything is saved in this browser only.</div>' : ''}
     <header class="top">
-      <div class="brand"><a class="wordmark" href="#/home">the trust fund<span>.</span></a>${right}</div>
+      <div class="brand"><a class="wordmark" href="#/home">The Trust Fund</a>${right}</div>
       ${bare ? '' : `<h1>${esc(title)}</h1>${sub ? `<p class="sub">${sub}</p>` : ''}`}
     </header>
     <main>
       ${S.msg ? `<p class="error" role="alert">${esc(S.msg)}</p>` : ''}
       ${body}
     </main>
-    ${nav && S.user ? `<nav class="nav oak" aria-label="Main">${link('home', 'Home')}${link('team', 'My team')}${link('everyone', 'Everyone')}${link('leagues', 'Round table')}${link('castle', 'The castle')}</nav>` : ''}`;
+    ${nav && S.user ? `<nav class="nav" aria-label="Main">${link('team', 'My team')}${link('leagues', 'Leagues', inLeagues)}${link('castle', 'The castle', r === 'castle' || r.startsWith('cast/'))}${link('rules', 'Points')}</nav>` : ''}`;
 }
 
 function render() {
@@ -147,7 +139,7 @@ function render() {
   else if (route().startsWith('player/')) view = playerView(decodeURIComponent(route().slice(7)));
   else if (route() === 'welcome') view = welcomeView();
   else view = teamView();
-  app.className = 'shell' + (route() === 'home' ? ' home' : '');
+  app.className = 'shell' + (route() === 'home' ? ' home' : '') + (S.sky ? ' has-sky' : '');
   app.innerHTML = view;
 }
 
@@ -159,92 +151,35 @@ const intent = {
   take() { try { const v = sessionStorage.getItem('tf-intent'); sessionStorage.removeItem('tf-intent'); return v; } catch { return null; } },
 };
 
-const tierColors = ['background:#4A1A14;color:#FFF5E4', 'background:#C21F3A;color:#FFF5E4', 'background:#FF6B2C', 'background:#0B7A52;color:#FFF5E4', 'background:#FFF5E4'];
-
-const candle = (h) => `<svg width="14" height="${h}" viewBox="0 0 18 ${h + 10}" aria-hidden="true"><path d="M9 2c3 4 3 7 0 10-3-3-3-6 0-10z" fill="#FFC94A"/><rect x="5" y="14" width="8" height="${h - 4}" rx="1" fill="#FFF5E4"/></svg>`;
-
 function homeView() {
-  const invited = joinId() && !S.user;
-  const cta = !S.user
-    ? `<a class="btn primary big block" href="#/join">${invited ? 'Join the league' : "Take your seat, it's free"}</a>`
-    : `<a class="btn primary big block" href="#/${S.team ? 'team' : 'pick'}">${S.team ? 'Go to my team' : 'Pick your five'}</a>`;
+  const has = !!S.team;
+  const cta = has ? '<a class="btn primary big block" href="#/team">Go to my team</a>'
+    : isLocked(now()) ? '<a class="btn primary big block" href="#/castle">See who\'s still in</a>'
+    : `<a class="btn primary big block" href="#/${S.user ? 'pick' : 'join'}">Pick your five</a>`;
   return layout({
     bare: true,
-    nav: !!(S.user && S.team),
     body: `
-      ${invited ? `<div class="card gold stack" style="margin-bottom:16px">
-        <h2>You're invited to ${joinName() ? `“${esc(joinName())}”` : 'a private league'}</h2>
-        <span class="sub">Tap <b>Join the league</b>: sign in, pick your five, then tap Join. It takes about two minutes.</span>
-      </div>` : ''}
-      <section class="hero oak">
-        <div class="tapestry"></div>
-        <div class="inner">
-          <div class="row" style="align-items:flex-start"><span class="badge">${esc(SEASON.label)} · ${esc(new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).format(new Date(SEASON.lockAt)))}</span>
-            <span class="candles">${candle(20)}${candle(30)}${candle(20)}</span></div>
-          <h1>Trust no one.<br><em>Except your picks.</em></h1>
-          <p>A free fan fantasy game for <b>The Traitors</b> Season 5 on Peacock. Draft 5 players, captain one each week, outlast your group chat. No money involved.</p>
-          <div class="sample" aria-label="Example league standings">
-            <div class="head"><b>Your round table</b><span>example</span></div>
-            <div class="r"><span><i>1</i>Maya R.</span><b>34</b></div>
-            <div class="r"><span><i>2</i>Dev</span><b>30</b></div>
-            <div class="r you"><span><i>3</i>You</span><b>27</b></div>
-          </div>
-          ${cta}
-          <button class="btn block" data-action="start-league" style="background:transparent;color:#FFF5E4;border-color:#FFF5E4;box-shadow:none">Start a league with friends</button>
-          <span class="lock">Seats close ${esc(fmt(SEASON.lockAt))} on premiere night.</span>
-        </div>
+      <section class="hero">${heroArt}<h1>Someone at this castle is lying</h1></section>
+      <div class="hero-copy">
+        <p>Pick five players from The Traitors Season 5 and see whose survive the longest. Free, with friends.</p>
+        ${cta}
+        <button class="btn quiet block" data-action="start-league">Start a league with friends</button>
+      </div>
+      <h2 style="font-size:34px">How a season goes</h2>
+      <div class="two">
+        <div class="fact tint peach"><b>Pick five</b><span>One from each tier, before ${esc(fmtDay(SEASON.lockAt))}.</span></div>
+        <div class="fact tint peri"><b>Name a captain</b><span>New one every week. Scores double.</span></div>
+        <div class="fact tint mint"><b>Make your calls</b><span>Guess who gets banished and who gets murdered.</span></div>
+        <div class="fact tint pink"><b>Fill the gap</b><span>${MAX_REPLACEMENTS} swaps a season, same tier.</span></div>
+      </div>
+      <section class="card stack" style="gap:18px;margin-top:8px">
+        <h2>What pays</h2>
+        <div class="pays">${[[POINTS.survive, 'Survive an episode'], [POINTS.shield, 'Win a shield'], [POINTS.recruited, 'Get recruited'], [POINTS.finale, 'Make the finale'], [POINTS.win, 'Win it all'], [POINTS.winTraitor, 'Win as a Traitor']]
+          .map(([p, t]) => `<div><div class="num p">${plus(p)}</div><span>${t}</span></div>`).join('')}</div>
+        <a class="btn link" href="#/rules">See how calls and captains score</a>
       </section>
-
-      <section class="band emerald">
-        <h2>Play with your group chat.</h2>
-        <p>Start a private league, drop the link in the chat, and settle it every Thursday. Or play solo: everyone is on the main leaderboard, and your one team counts in every league you join.</p>
-        <button class="btn primary block" data-action="start-league">Start a league</button>
-        <span style="font-size:13px;color:#E2F5EC">Got an invite link? Just open it: it brings you straight to your friends' league.</span>
-      </section>
-
-      <section class="band crimson">
-        <h2>How the night goes</h2>
-        <div class="steps">
-          <div class="step" style="background:#FFD166"><div class="n" style="color:#9A5B00">01</div><b>Draft 5</b><span>One from each tier, before the premiere.</span></div>
-          <div class="step" style="background:#FFF5E4"><div class="n" style="color:#C21F3A">02</div><b>Light a captain</b><span>One a week. They score double.</span></div>
-          <div class="step" style="background:#A6E8C8"><div class="n" style="color:#0B7A52">03</div><b>Survive the night</b><span>Points for every episode they last and every shield.</span></div>
-          <div class="step" style="background:#D8C4FF"><div class="n" style="color:#4A1A14">04</div><b>Fill the empty chair</b><span>Lose someone? Swap in the same tier, ${MAX_REPLACEMENTS} times a season.</span></div>
-        </div>
-      </section>
-
-      <section class="band gold">
-        <h2>No stacking the A-list.</h2>
-        <p>${PLAYERS.length} players, ${TIERS.length} tiers, one pick from each. Everyone has to trust a wildcard, and fame won't keep anyone safe in this castle.</p>
-        <div class="tierchips">${TIERS.map((t, i) => `<span style="${tierColors[i]}">T${t.id} ${esc(t.name)}</span>`).join('')}</div>
-      </section>
-
-      <section class="band plain">
-        <h2>Whispers at the table</h2>
-        <div class="whispers">
-          <div class="whisper" style="border-top:10px solid #C21F3A"><b>Name the Traitors</b><span>Before the premiere, guess up to ${TRAITOR_GUESSES}. <strong style="color:#C21F3A">+${POINTS.traitorGuess} each</strong> you get right.</span></div>
-          <div class="whisper" style="border-top:10px solid #FFB320"><b>Call the banishment</b><span>Each week, who goes home? <strong style="color:#C21F3A">+${POINTS.banishCall}</strong> if you're right.</span></div>
-        </div>
-      </section>
-
-      <section class="points-card oak">
-        <div class="tapestry" style="height:12px"></div>
-        <div class="inner">
-          <h2>Points</h2>
-          <div class="line"><span>Survive an episode</span><b>+${POINTS.survive}</b></div>
-          <div class="line"><span>Win a shield</span><b>+${POINTS.shield}</b></div>
-          <div class="line"><span>Make the finale</span><b>+${POINTS.finale}</b></div>
-          <div class="line"><span>Win the season</span><b>+${POINTS.win}</b></div>
-          <div class="line"><span>Your captain</span><b style="color:#FFF5E4">×${POINTS.captainMultiplier}</b></div>
-          <div class="line"><span>Each Traitor you name</span><b>+${POINTS.traitorGuess}</b></div>
-          <div class="line"><span>Banishment called</span><b>+${POINTS.banishCall}</b></div>
-          <p>Points never go down. Ties go to whoever called the winner.</p>
-        </div>
-      </section>
-
-
-
       <footer class="home-footer">
-        <div style="display:flex;gap:16px"><a href="#/rules">Full rules</a><a href="privacy.html">Privacy</a></div>
+        <div style="display:flex;gap:20px"><a href="#/rules">Full rules</a><a href="#/castle">The castle</a><a href="privacy.html">Privacy</a></div>
         <span>${DISCLAIMER} 18+.</span>
       </footer>`,
   });
@@ -253,41 +188,51 @@ function homeView() {
 function inviteView() {
   const name = joinName();
   return layout({
-    bare: true,
+    title: `You're invited to ${name || 'a league'}`,
+    sub: 'Pick five players from The Traitors Season 5, captain one each week, and see who in your group reads the room best. Free to play.',
     nav: false,
     body: `
-      <section class="hero oak">
-        <div class="tapestry"></div>
-        <div class="inner">
-          <span class="badge" style="align-self:flex-start">You're invited</span>
-          <h1 style="font-size:40px">Join ${name ? `“${esc(name)}”` : 'my league'}<br><em>on The Trust Fund.</em></h1>
-          <p>A free fan fantasy game for <b>The Traitors</b> Season 5 on Peacock. Draft five players, captain one each week, and see who in your group reads the room best. No money involved.</p>
-          <div class="sample stack" style="gap:10px">
-            <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
-              <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
-            <button class="btn primary big block" data-action="signin" ${S.ageChecked ? '' : 'disabled'}>${DEMO ? 'Join (demo)' : 'Sign in with Google to join'}</button>
-          </div>
-          <span class="lock">Signing in adds you to the league. Then you'll pick your five before ${esc(fmt(SEASON.lockAt))}.</span>
-        </div>
-      </section>
-      <p style="text-align:center;margin-top:18px"><a href="#/home">What's The Trust Fund? See how it works</a></p>
+      ${signInCard(DEMO ? 'Join (demo)' : 'Sign in with Google to join', `Signing in adds you to the league. Then you'll pick your five before ${esc(fmt(SEASON.lockAt))}.`)}
+      <div class="sky" style="margin-top:12px;padding-top:20px">${castleArt(() => true)}</div>
+      <a class="btn block" href="#/home">See how it works</a>
       <p class="fine">${DISCLAIMER}</p>`,
   });
+}
+
+// Google refuses sign-in inside the browsers built into Instagram, TikTok and similar apps.
+const IN_APP = /Instagram|FBAN|FBAV|FB_IAB|musical_ly|BytedanceWebview|TikTok|Snapchat|LinkedInApp|Pinterest|Twitter/i;
+const inAppBrowser = () => IN_APP.test(navigator.userAgent);
+const isAndroid = () => /Android/i.test(navigator.userAgent);
+
+function signInCard(label, note) {
+  if (inAppBrowser()) {
+    const page = location.host + location.pathname + location.search;
+    return `<section class="card tint peach stack">
+      <h2>Open this in your browser</h2>
+      <p style="margin:0">Google doesn't allow sign-in inside this app. It takes two taps to fix:</p>
+      ${isAndroid()
+        ? `<a class="btn big block" href="intent://${esc(page)}#Intent;scheme=https;S.browser_fallback_url=${encodeURIComponent(location.href.split('#')[0])};end">Open in my browser</a>
+           <span>If that doesn't work, tap <b>⋮</b> at the top, then <b>Open in browser</b>.</span>`
+        : `<span>1. Tap <b>•••</b> at the top or the share button.<br>2. Choose <b>Open in browser</b> or <b>Open in Safari</b>.</span>`}
+      <button class="btn block" data-action="copy-page">Copy the link instead</button>
+    </section>`;
+  }
+  return `<div class="card stack">
+    <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
+      <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
+    <button class="btn primary big block" data-action="signin" ${S.ageChecked ? '' : 'disabled'}>${label}</button>
+    <span class="sub">${note}</span>
+  </div>`;
 }
 
 function signInView() {
   return layout({
     title: 'Take your seat',
-    sub: 'Sign in to draft your five. Free, no money involved.',
+    sub: 'Sign in to pick your five. It\'s free.',
     nav: false,
     body: `
-      <div class="card stack">
-        <span>Teams lock when the season premieres, <b>${esc(fmt(SEASON.lockAt))}</b>.</span>
-        <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
-          <span>I'm 18 or older and I've read the <a href="privacy.html">privacy policy</a>.</span></label>
-        <button class="btn primary big block" data-action="signin" ${S.ageChecked ? '' : 'disabled'}>${DEMO ? 'Try the demo' : 'Sign in with Google'}</button>
-      </div>
-      <a href="#/home" class="sub">Back to how it works</a>
+      ${signInCard(DEMO ? 'Try the demo' : 'Sign in with Google', `Teams lock when the season premieres, ${esc(fmt(SEASON.lockAt))}.`)}
+      <a class="btn quiet block" href="#/home">Back to how it works</a>
       <p class="fine">${DISCLAIMER}</p>`,
   });
 }
@@ -295,6 +240,7 @@ function signInView() {
 function ageView() {
   return layout({
     title: 'One quick check',
+    sub: 'The game is for adults.',
     nav: false,
     body: `
       <label class="check"><input type="checkbox" data-bind="ageChecked" ${S.ageChecked ? 'checked' : ''}>
@@ -314,27 +260,23 @@ function lockedView() {
 
 function tiersIntroView() {
   return layout({
-    title: 'Before you draft',
-    sub: 'How the five tiers work, in 30 seconds.',
+    title: 'Five tiers, five picks',
+    sub: `The ${PLAYERS.length} players are split into ${TIERS.length} tiers. You pick one from each, so nobody can load up on the biggest names.`,
     nav: false,
     body: `
-      ${S.justJoined ? `<div class="card gold"><b>You've joined “${esc(S.justJoined)}”.</b> Now pick your five to start scoring.</div>` : ''}
-      <div class="card stack">
-        <h2>Why tiers?</h2>
-        <p style="margin:0">The ${PLAYERS.length} players are split into ${TIERS.length} tiers, from the biggest headliners to the wildcards. You pick <b>one player from each tier</b>, so nobody can load their team with the five most famous names.</p>
-        <p style="margin:0">Everyone ends up trusting someone lesser known, and on this show fame has never kept anyone safe. Your wildcard could win you the league.</p>
-      </div>
-      ${TIERS.map((t, i) => `<div class="card" style="display:flex;gap:12px;align-items:flex-start">
-        <span style="flex:none;width:44px;height:44px;border-radius:12px;border:2px solid #2A1B10;display:grid;place-items:center;font-family:var(--display);font-weight:800;${tierColors[i]}">T${t.id}</span>
-        <div><div class="row" style="justify-content:flex-start;gap:8px"><b>${esc(t.name)}</b><span class="meta">${PLAYERS.filter((p) => p.tier === t.id).length} players</span></div>
-        <div class="sub" style="margin-top:2px">${esc(t.blurb)}</div></div></div>`).join('')}
-      <div class="banner">
-        <b>Good to know:</b> if one of your players is murdered or banished, you replace them with someone <b>from the same tier</b> (${MAX_REPLACEMENTS} times a season). After your five, you'll make your winner call and can name up to ${TRAITOR_GUESSES} Traitors for bonus points.
-      </div>
-      <button class="btn primary big block" data-action="intro-done">Ready to pick my players</button>
-      <p class="fine">${DISCLAIMER}</p>`,
+      ${S.justJoined ? `<div class="card tint mint"><b>You've joined “${esc(S.justJoined)}”.</b> Now pick your five to start scoring.</div>` : ''}
+      ${TIERS.map((t) => `<div class="card stack" style="gap:8px">
+        <div class="row"><h2 style="font-size:24px">${esc(t.name)}</h2><span class="meta">${PLAYERS.filter((p) => p.tier === t.id).length} players</span></div>
+        <span>${esc(t.blurb)}</span></div>`).join('')}
+      <div class="banner">If one of yours is murdered or banished, you can swap in someone from the same tier, ${MAX_REPLACEMENTS} times a season.</div>
+      <div class="dockbar"><button class="btn primary" data-action="intro-done">Start picking</button></div>`,
   });
 }
+
+const LAST_STEP = TIERS.length + 1;
+const windowIcon = (lit, cur) => `<svg viewBox="0 0 30 44" aria-hidden="true"><path d="M2 42V16a13 13 0 0 1 26 0v26z" fill="${lit ? '#FFB08A' : '#1E2860'}" stroke="${cur ? '#FFFFFF' : lit ? '#FFB08A' : '#6776C8'}" stroke-width="${cur ? 3 : 2}"/></svg>`;
+const playerRow = (p, attrs, on = false, note = p.knownFor) => `<button class="player" ${attrs} aria-pressed="${on}">${tile(p.id, 'lg')}
+  <span class="who"><span class="name">${esc(p.name)}</span><span class="known">${esc(note)}</span></span><span class="dot"></span></button>`;
 
 function pickView() {
   if (!S.draft) {
@@ -348,63 +290,68 @@ function pickView() {
     };
   }
   const d = S.draft;
-  const tierTabs = TIERS.map((t) => {
-    const picked = d.picks[t.id];
-    const cls = t.id === d.tier ? 'active' : picked ? 'done' : '';
-    return `<button class="tier ${cls}" data-action="tier" data-tier="${t.id}" aria-label="Tier ${t.id}, ${esc(t.name)}${picked ? ', picked ' + esc(nameOf(picked)) : ''}">
-      <b>T${t.id}</b><span>${picked ? esc(nameOf(picked).split(' ')[0]) : 'Open'}</span></button>`;
-  }).join('');
-  const tier = tierById[d.tier];
-  const players = PLAYERS.filter((p) => p.tier === d.tier).map((p) => {
-    const on = d.picks[d.tier] === p.id;
-    return `<button class="player" data-action="pick" data-id="${p.id}" aria-pressed="${on}">
-      <span><span class="name">${esc(p.name)}</span><br><span class="known">${esc(p.knownFor)}</span></span>
-      <span class="dot">${on ? icons.check : ''}</span></button>`;
-  }).join('');
-  const options = [...PLAYERS].sort((a, b) => a.name.localeCompare(b.name))
-    .map((p) => `<option value="${p.id}" ${d.winnerPick === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-  const count = Object.keys(d.picks).filter((k) => d.picks[k]).length;
-  const guessChips = [...PLAYERS].sort((a, b) => a.name.localeCompare(b.name)).map((p) => {
-    const on = d.traitorGuesses.includes(p.id);
-    return `<button class="chip" data-action="traitor-guess" data-id="${p.id}" aria-pressed="${on}">${esc(p.name)}</button>`;
-  }).join('');
+  const last = d.tier === LAST_STEP;
+  const steps = `<div class="windows" role="group" aria-label="Your picks">${TIERS.map((t) =>
+    `<button data-action="tier" data-tier="${t.id}" aria-label="${esc(t.name)}: ${d.picks[t.id] ? esc(nameOf(d.picks[t.id])) : 'not picked yet'}" ${t.id === d.tier ? 'aria-current="step"' : ''}>${windowIcon(!!d.picks[t.id], t.id === d.tier)}</button>`).join('')}
+    <span class="meta">${last ? 'Last step' : `Pick ${d.tier} of ${TIERS.length}`}</span></div>`;
+  const back = d.tier > 1 ? `<button class="btn" data-action="tier" data-tier="${d.tier - 1}">Back</button>` : S.team ? '<a class="btn" href="#/team" data-action="cancel-edit">Cancel</a>' : '';
 
+  if (!last) {
+    const tier = tierById[d.tier];
+    const next = TIERS[d.tier]?.name;
+    return layout({
+      bare: true,
+      nav: false,
+      body: `${steps}
+        <div><h1>${esc(tier.name)}</h1><p style="margin:0">${esc(tier.blurb)} Pick one.</p></div>
+        <div class="stack" style="gap:10px">${PLAYERS.filter((p) => p.tier === d.tier).map((p) => playerRow(p, `data-action="pick" data-id="${p.id}"`, d.picks[d.tier] === p.id)).join('')}</div>
+        ${S.team ? '' : '<button class="btn link" data-action="intro-again">How tiers work</button>'}
+        <div class="dockbar">${back}<button class="btn primary" data-action="tier" data-tier="${d.tier + 1}" ${d.picks[d.tier] ? '' : 'disabled'}>${d.picks[d.tier] ? `Next: ${esc(next || 'final calls')}` : 'Pick one to go on'}</button></div>`,
+    });
+  }
+
+  const byName = [...PLAYERS].sort((a, b) => a.name.localeCompare(b.name));
   return layout({
-    title: S.team ? 'Edit your five' : 'Pick your five',
-    sub: `One from each tier. Teams lock ${esc(fmt(SEASON.lockAt))}.`,
-    nav: !!S.team,
-    body: `
-      <nav class="tiers" aria-label="Tiers">${tierTabs}</nav>
-      <div class="row"><h2>Tier ${tier.id} · ${esc(tier.name)}</h2><span class="meta">${PLAYERS.filter((p) => p.tier === tier.id).length} players</span></div>
-      <p class="banner" style="margin:0">${esc(tier.blurb)} ${S.team ? '' : '<button class="btn link" data-action="intro-again">How tiers work</button>'}</p>
-      <div class="stack">${players}</div>
+    bare: true,
+    nav: false,
+    body: `${steps}
+      <div><h1>Final calls</h1><p style="margin:0">You can change everything here until ${esc(fmt(SEASON.lockAt))}.</p></div>
       <div class="card stack">
-        <label class="field" for="winner">Tiebreaker: who wins the season?
-          <select id="winner" data-bind="winnerPick"><option value="">Choose any player</option>${options}</select></label>
+        <label class="field" for="winner">Who wins the season?
+          <select id="winner" data-bind="winnerPick"><option value="">Choose any player</option>${byName.map((p) => `<option value="${p.id}" ${d.winnerPick === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+        <span class="sub">This breaks ties, so make it count.</span>
+      </div>
+      <div class="card stack">
         <label class="field" for="dname">Your name on leaderboards
           <input id="dname" type="text" maxlength="24" autocomplete="nickname" data-bind="displayName" value="${esc(d.displayName)}"></label>
-        <p class="fine" style="text-align:left;margin:0">Friends will see this. A first name or nickname is plenty.</p>
+        <span class="sub">Everyone can see this. A first name or nickname is plenty.</span>
       </div>
       <div class="card stack">
-        <div class="row"><h2>Bonus: Name the Traitors</h2><span class="meta">${d.traitorGuesses.length} of ${TRAITOR_GUESSES}</span></div>
-        <p class="sub">Optional. Who do you think the Traitors are? +${POINTS.traitorGuess} for each one you get right when they're revealed in the premiere. Picks can be on your team or not.</p>
-        <div class="chips">${guessChips}</div>
+        <div class="row"><h2>Name the Traitors</h2><span class="meta">${d.traitorGuesses.length} of ${TRAITOR_GUESSES}</span></div>
+        <span>Optional. You get +${POINTS.traitorGuess} for each one you name correctly, on your team or not.</span>
+        <div class="chips">${byName.map((p) => `<button class="chip" data-action="traitor-guess" data-id="${p.id}" aria-pressed="${d.traitorGuesses.includes(p.id)}">${esc(p.name)}</button>`).join('')}</div>
       </div>
-      <div class="row"><span class="meta">${count} of 5 picked</span>
-        ${S.team ? '<a href="#/team" data-action="cancel-edit">Cancel</a>' : ''}</div>
-      <button class="btn primary block" data-action="save-team">${S.team ? 'Save changes' : 'Lock in my team'}</button>
-      <p class="fine">${DISCLAIMER}</p>`,
+      <div class="dockbar">${back}<button class="btn primary" data-action="save-team">${S.team ? 'Save changes' : 'Save my team'}</button></div>`,
   });
 }
 
-const statusPill = (id, outEp, how, shieldEp) => outEp != null
-  ? `<span class="pill out">${{ murdered: 'Murdered', banished: 'Banished', left: 'Left the game' }[how] || 'Out'} · Ep ${outEp}</span>`
-  : shieldEp ? `<span class="pill shield">Shield · Ep ${shieldEp}</span>` : '<span class="pill">In the castle</span>';
-const lastShield = (id) => {
-  const eps = loggedEpisodes(S.results).filter((n) => (S.results.episodes[n].shields || []).includes(id));
-  return eps.at(-1) || null;
+// The recruited or original Traitors we know about so far.
+const knownTraitor = (id) => allTraitors(S.results).has(id);
+
+const lastShield = (id) => loggedEpisodes(S.results).filter((n) => (S.results.episodes[n].shields || []).includes(id)).at(-1) || null;
+const playerFlags = (id) => {
+  const ep = lastShield(id);
+  return (knownTraitor(id) ? '<span class="pill traitor">Traitor</span> ' : '') + (ep ? `<span class="pill shield">Shield, episode ${ep}</span>` : '');
 };
-const tierBadge = (t) => `<span class="tbadge" style="${tierColors[t - 1]}">T${t}</span>`;
+const statusPill = (id, outEp, how) => (outEp != null ? `<span class="pill out">${OUT_WORD[how] || 'Out'}, episode ${outEp}</span>` : '<span class="pill">In the castle</span>') + ' ' + playerFlags(id);
+
+// One cast member in a list, linking to their page.
+function castRow(p, pts, outEp, how, note = '') {
+  const own = S.board.ownership && !note ? `Picked by ${ownPct(p.id)}%` : '';
+  const line = note || (outEp != null ? `${OUT_WORD[how] || 'Out'} in episode ${outEp}` : knownTraitor(p.id) ? 'Traitor' : lastShield(p.id) ? `Shield in episode ${lastShield(p.id)}` : own || p.knownFor);
+  return `<a class="rank ${outEp != null ? 'gone' : ''}" style="padding:10px 18px 10px 10px" href="#/cast/${p.id}">${tile(p.id, outEp != null ? 'out' : '')}<span class="who"><b>${esc(p.name)}</b><small>${esc(line)}</small></span>${pts == null ? '' : `<span class="total">${pts}</span>`}</a>`;
+}
+const lits = (n) => (n == null ? '' : `<br><span class="lits" role="img" aria-label="${n} of 5 still in">${[0, 1, 2, 3, 4].map((i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`);
 
 function playerView(uid) {
   const snap = S.friends[uid];
@@ -414,38 +361,30 @@ function playerView(uid) {
       .then((x) => { S.friends[uid] = x; render(); })
       .catch((e) => { console.error(e); S.friends[uid] = null; render(); });
   }
-  const back = S.boardFrom === 'everyone'
-    ? '<a href="#/everyone" style="font-weight:700;text-decoration:none">← Everyone</a>'
-    : '<a href="#/leagues" style="font-weight:700;text-decoration:none">← Round table</a>';
+  const back = `<a class="btn link" href="#/${S.boardFrom}">Back to ${S.boardFrom === 'everyone' ? 'everyone' : 'my leagues'}</a>`;
   if (snap === undefined || snap === 'loading') return layout({ title: 'Loading…', body: back });
   if (!snap) {
-    return layout({ title: 'Not revealed yet', body: `${back}<div class="card">Everyone's picks are revealed after teams lock at the premiere, once the first leaderboard update has run.</div>` });
+    return layout({ title: 'Not revealed yet', body: `<div class="card">Everyone's picks are revealed after teams lock at the premiere, once the first results are in.</div>${back}` });
   }
   const lastEp = loggedEpisodes(S.results).at(-1);
   const wk = lastEp ? weekOfEpisode(lastEp) : null;
   const open = openWeek(now());
   const cap = wk ? snap.captains?.[wk] : null;
   const traitors = S.results.traitors || [];
+  const b = snap.bonus || {};
   return layout({
     title: snap.name,
-    sub: snap.rank ? `#${snap.rank} overall` : '',
+    sub: [snap.rank ? `${ordinal(snap.rank)} overall` : '', snap.week ? `+${snap.week} last week` : ''].filter(Boolean).join(', '),
     body: `
-      ${back}
-      <section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
-        <div class="inner">
-          <div><div class="label">Still standing</div><div style="margin-top:4px">${candleRow(snap.alive)}</div></div>
-          <div style="text-align:right"><div class="big">${snap.total}</div>${snap.week ? `<div class="note" style="color:#A6E8C8;font-weight:700">+${snap.week} this week</div>` : ''}</div>
-        </div></section>
-      ${open ? `<div class="banner row" style="justify-content:flex-start">${icons.lock}<span>Their episode ${open.episodes.join(' & ')} captain and banishment call stay secret until <b>${esc(fmt(open.airAt))}</b>.</span></div>` : ''}
-      <div class="row"><h2>${esc(snap.name)}'s five</h2><span class="meta">${snap.replacementsUsed} of ${MAX_REPLACEMENTS} replacements used</span></div>
-      ${(snap.five || []).sort((a, b) => a.tier - b.tier).map((p) => `<div class="card row">
-        <div class="row" style="justify-content:flex-start;gap:12px;min-width:0">${tierBadge(p.tier)}
-          <div style="min-width:0"><b>${esc(nameOf(p.id))}</b>${cap === p.id ? ' <span class="capbadge">C · week ' + wk + '</span>' : ''}<br>
-          ${statusPill(p.id, p.outEp, p.how, lastShield(p.id))}${p.replaced ? ` <span class="cell-sub">replacement from Ep ${p.replaced.from}</span>` : ''}</div></div>
-        <div class="pts"><b>${p.pts}</b><small>pts</small></div></div>`).join('')}
-      <div class="card" style="font-size:13px"><b>Bonus calls:</b>
-        ${snap.traitorGuesses?.length ? `Traitors named: ${snap.traitorGuesses.map((id) => esc(nameOf(id)) + (traitors.includes(id) ? ' ✓' : ' ✗')).join(', ')} · ` : ''}
-        banishments called right: ${snap.bonus?.banishHits ?? 0} · bonus points: ${(snap.bonus?.traitorPoints || 0) + (snap.bonus?.banishPoints || 0)}</div>`,
+      <div class="stats card"><div class="stat"><b>${snap.total}</b>points</div><div class="stat"><b>${snap.alive ?? 0}</b>still in</div><div class="stat"><b>${MAX_REPLACEMENTS - (snap.replacementsUsed || 0)}</b>swaps left</div></div>
+      ${(snap.five || []).sort((a, b) => a.tier - b.tier).map((p) => castRow(playerById[p.id], p.pts, p.outEp, p.how, cap === p.id ? `Captain in week ${wk}` : p.replaced ? `Swapped in for episode ${p.replaced.from}` : '')).join('')}
+      <div class="card stack"><h2>Their calls</h2>
+        ${snap.traitorGuesses?.length ? `<div class="breakdown"><span>Traitors named: ${snap.traitorGuesses.map((id) => esc(nameOf(id)) + (traitors.includes(id) ? ' ✓' : ' ✗')).join(', ')}</span><b>${b.traitorPoints || 0}</b></div>` : ''}
+        <div class="breakdown"><span>Banishments called: ${b.banishHits ?? 0}</span><b>${b.banishPoints || 0}</b></div>
+        <div class="breakdown"><span>Murders called: ${b.murderHits ?? 0}</span><b>${b.murderPoints || 0}</b></div>
+      </div>
+      ${open ? `<div class="banner">Their picks for ${epLabel(open)} stay secret until ${esc(fmt(open.airAt))}.</div>` : ''}
+      ${back}`,
   });
 }
 
@@ -475,7 +414,7 @@ function pollBars(poll, data, answer, limit = 6) {
     return `<div class="pollrow ${id === data.mine ? 'mine' : ''} ${right ? 'right' : ''}">
       <i style="width:${Math.max(pct, 2)}%"></i>
       <span><b>${esc(nameOf(id))}</b>${id === data.mine ? ' · your pick' : ''}${right ? ' ✓' : ''}</span><b>${pct}%</b></div>`;
-  }).join('') + `<span class="sub" style="font-size:12px">${total.toLocaleString()} vote${total === 1 ? '' : 's'}</span>`;
+  }).join('') + `<span class="sub">${total.toLocaleString()} vote${total === 1 ? '' : 's'}</span>`;
 }
 
 function pollCard() {
@@ -488,12 +427,11 @@ function pollCard() {
     const voted = !!data.mine;
     const opts = pollOptions(poll, S.results);
     out += `<section class="card stack poll">
-      <div class="row"><span class="tierlabel">Poll of the week</span><span class="meta">closes ${esc(fmt(poll.closesAt))}</span></div>
-      <h2 style="margin:0">${esc(poll.text)}</h2>
+      <h2>${esc(poll.text)}</h2><span class="sub">Poll of the week. Closes ${esc(fmt(poll.closesAt))}.</span>
       ${voted ? pollBars(poll, data, null)
         : S.user ? `<div class="row" style="gap:8px"><select id="poll-pick" aria-label="Your answer" style="flex:1;min-width:0"><option value="">Pick someone</option>${opts.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
             <button class="btn primary" style="flex:none" data-action="poll-vote" data-id="${cur}">Vote</button></div>
-            <span class="sub" style="font-size:12px">One vote. See what everyone else said once you've voted. Just for fun, no points.</span>`
+            <span class="sub">Just for fun, no points. See what everyone said once you vote.</span>`
         : `<a class="btn block" href="#/join">Sign in to vote</a>`}
     </section>`;
   }
@@ -509,8 +447,7 @@ function pollCard() {
       verdict = `Nobody was ${poll.reveal === 'shield' ? 'given a shield' : 'murdered'} that week.`;
     }
     out += `<section class="card stack poll">
-      <div class="row"><span class="tierlabel">Last week's poll</span><span class="meta">week ${prev}</span></div>
-      <b>${esc(poll.text)}</b>
+      <h2>${esc(poll.text)}</h2><span class="sub">Last week's poll</span>
       ${verdict ? `<span>${verdict}</span>` : ''}
       ${pollBars(poll, data, answer, 3)}
     </section>`;
@@ -526,7 +463,6 @@ function castPlayerView(id) {
   const byEp = castPointsByEpisode(S.results);
   const status = castStatus(S.results);
   const tierMates = cast.filter((x) => x.tier === p.tier).sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name));
-  const tierRank = tierMates.findIndex((x) => x.pts === me.pts) + 1;
   const hasOwn = !!S.board.ownership;
   const capWeek = S.board.week;
   const capCount = S.board.captained?.[id] || 0;
@@ -534,41 +470,30 @@ function castPlayerView(id) {
   const eps = loggedEpisodes(S.results).filter((n) => !isOutBefore(status, id, n));
   const what = (n) => {
     const r = S.results.episodes[n];
-    const bits = [];
-    if (status[id].outEp === n) bits.push({ murdered: 'Murdered', banished: 'Banished', left: 'Left the game' }[status[id].how] || 'Out');
-    else bits.push('Survived');
+    const bits = [status[id].outEp === n ? OUT_WORD[status[id].how] || 'Out' : 'Survived'];
     if ((r.shields || []).includes(id)) bits.push('won a shield');
+    if ((r.recruited || []).includes(id)) bits.push('recruited as a Traitor');
     if (n === FINALE_EPISODE && (S.results.season?.finalists || []).includes(id)) bits.push('made the finale');
-    if (n === FINALE_EPISODE && S.results.season?.winner === id) bits.push('won the season');
+    if (n === FINALE_EPISODE && winnersOf(S.results.season).includes(id)) bits.push('won the season');
     return bits.join(', ');
   };
-  const traitorKnown = (S.results.traitors || []).length > 0;
   return layout({
     title: p.name,
-    sub: `${esc(p.knownFor)}`,
+    sub: `${esc(p.knownFor)}. ${esc(tierById[p.tier].name)}${onMine ? ', on your team' : ''}.`,
     body: `
-      <a href="#/castle" style="font-weight:700;text-decoration:none">← The castle</a>
-      <section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
-        <div class="inner">
-          <div><div class="label">Tier ${p.tier} · ${esc(tierById[p.tier].name)}</div><div class="big">${me.pts}</div><div class="note">points so far</div></div>
-          <div style="text-align:right"><div class="label">In their tier</div><div class="mid">${ordinal(tierRank)}</div><div class="note">of ${tierMates.length}</div></div>
-        </div>
-      </section>
-      <div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">${statusPill(id, me.outEp, me.how, lastShield(id))}
-        ${traitorKnown && S.results.traitors.includes(id) ? '<span class="pill out">Original Traitor</span>' : ''}
-        ${onMine ? '<span class="pill">On your team</span>' : ''}</div>
-      <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-        <div class="card" style="text-align:center"><b style="font-family:var(--display);font-size:30px">${hasOwn ? ownPct(id) + '%' : '—'}</b><div class="sub" style="font-size:13px">${hasOwn ? 'of teams picked them' : 'Picks are revealed when teams lock'}</div></div>
-        <div class="card" style="text-align:center"><b style="font-family:var(--display);font-size:30px">${hasOwn && capWeek ? Math.round((capCount / (S.board.teamCount || 1)) * 100) + '%' : '—'}</b><div class="sub" style="font-size:13px">${hasOwn && capWeek ? `made them captain in week ${capWeek}` : 'captain picks show after episodes air'}</div></div>
+      ${tile(id, 'xl' + (me.outEp !== null ? ' out' : ''))}
+      <div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:8px">${statusPill(id, me.outEp, me.how)}</div>
+      <div class="stats card">
+        <div class="stat"><b>${me.pts}</b>points</div>
+        <div class="stat"><b>${hasOwn ? ownPct(id) + '%' : '?'}</b>${hasOwn ? 'picked them' : 'picks are secret'}</div>
+        <div class="stat"><b>${hasOwn && capWeek ? Math.round((capCount / (S.board.teamCount || 1)) * 100) + '%' : '?'}</b>${hasOwn && capWeek ? `captain, week ${capWeek}` : 'captains are secret'}</div>
       </div>
       <h2>Episode by episode</h2>
-      ${eps.length ? `<div class="standings">${eps.map((n) => `<div class="srow"><span class="rk">${n}</span><span class="nm"><b>Episode ${n}</b><span class="cell-sub">${esc(what(n))}</span></span><span class="pt"><b>${byEp[n][id] ? '+' + byEp[n][id] : '0'}</b></span></div>`).join('')}</div>`
-        : `<div class="card">Their record starts after the premiere, <b>${esc(fmt(SEASON.lockAt))}</b>.</div>`}
-      <h2>${esc(tierById[p.tier].name)}: tier ${p.tier}</h2>
-      <p class="sub" style="font-size:13px;margin:0">${esc(tierById[p.tier].blurb)}</p>
-      <div class="standings">${tierMates.map((x, i) => `<a class="srow ${x.id === id ? 'me' : ''} ${x.outEp !== null ? 'gone' : ''}" href="#/cast/${x.id}"><span class="rk">${i + 1}</span>
-        <span class="nm"><b>${esc(x.name)}</b>${hasOwn ? `<span class="cell-sub">picked by ${ownPct(x.id)}%</span>` : ''}</span>${statusPill(x.id, x.outEp, x.how, lastShield(x.id))}<span class="pt"><b>${x.pts}</b></span></a>`).join('')}</div>
-      <p class="fine">${DISCLAIMER}</p>`,
+      ${eps.length ? `<div class="card stack">${eps.map((n) => `<div class="breakdown"><span><b>Episode ${n}</b><br><span class="sub">${esc(what(n))}</span></span><b class="num" style="font-size:24px">${plus(byEp[n][id])}</b></div>`).join('')}</div>`
+        : `<div class="card">Their record starts after the premiere, ${esc(fmt(SEASON.lockAt))}.</div>`}
+      <h2>${esc(tierById[p.tier].name)}</h2>
+      <div class="stack" style="gap:8px">${tierMates.map((x) => castRow(x, x.pts, x.outEp, x.how)).join('')}</div>
+      <a class="btn link" href="#/castle">Back to the castle</a>`,
   });
 }
 
@@ -576,53 +501,35 @@ function castleView() {
   const cast = castScores(S.results);
   const status = castStatus(S.results);
   const inCount = cast.filter((p) => p.outEp === null).length;
-  const count = (how) => cast.filter((p) => p.how === how).length;
+  const eps = loggedEpisodes(S.results).slice().reverse();
+  const started = eps.length > 0;
   const open = openWeek(now());
   const f = S.castFilter;
-  const list = cast.filter((p) => f === 'all' || (f === 'in' ? p.outEp === null : p.outEp !== null));
-  const eps = loggedEpisodes(S.results).slice().reverse();
-  const weekOf = (e) => WEEKS.find((w) => w.episodes.includes(e));
-  const line = (icon, label, ids) => ids?.length ? `<div class="recline">${icon}<span><b>${label}:</b> ${ids.map((id) => esc(nameOf(id))).join(', ')}</span></div>` : '';
+  const sorted = started ? [...cast].sort((a, b) => b.pts - a.pts || a.name.localeCompare(b.name)) : PLAYERS.map((p) => ({ ...p, pts: 0, outEp: null }));
+  const list = S.castAll || !started ? sorted.filter((p) => f === 'all' || (f === 'in' ? p.outEp === null : p.outEp !== null)) : sorted.slice(0, 5);
+  const names = (ids) => ids.map((id) => esc(nameOf(id))).join(', ');
+  const fact = (k, ids) => (ids?.length ? `<dt>${k}</dt><dd>${names(ids)}</dd>` : '');
   const upcoming = WEEKS.filter((w) => new Date(w.airAt) > now());
   return layout({
-    title: 'The castle',
-    sub: "Who's still in, who's scoring, and everything that's happened so far.",
+    title: started ? `${inCount} left in the castle` : `${PLAYERS.length} players, one castle`,
+    sub: 'Every lit window is a player who\'s still in.',
+    sky: true,
     body: `
-      <section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
-        <div class="castle-stats">
-          <div><b>${inCount}</b><span>still in</span></div>
-          <div><b>${count('murdered')}</b><span>murdered</span></div>
-          <div><b>${count('banished') + count('left')}</b><span>banished${count('left') ? ' or left' : ''}</span></div>
-        </div>
-        <div class="castle-next">${open ? `Next episode <b>${esc(fmt(open.airAt))}</b> · ` : ''}<a href="https://www.peacocktv.com/" target="_blank" rel="noopener">Watch on Peacock</a></div>
-      </section>
+      <div class="sky">${castleArt((id) => status[id].outEp === null)}</div>
+      ${open ? `<div class="banner">${started ? 'Next episode:' : 'It starts'} ${esc(fmt(open.airAt))}. <a href="https://www.peacocktv.com/" target="_blank" rel="noopener">Watch on Peacock</a></div>` : ''}
+      <h2>${started ? (S.castAll ? 'Every player' : 'Top scorers') : 'Meet the players'}</h2>
+      ${S.castAll && started ? `<div class="chips">${[['all', `All ${cast.length}`], ['in', 'Still in'], ['out', 'Out']].map(([k, l]) => `<button class="chip" data-action="cast-filter" data-id="${k}" aria-pressed="${f === k}">${l}</button>`).join('')}</div>` : ''}
+      <div class="stack" style="gap:8px">${list.map((p) => castRow(p, started ? p.pts : null, p.outEp, p.how)).join('') || '<div class="card">No one here yet.</div>'}</div>
+      ${started ? `<button class="btn block" data-action="cast-all">${S.castAll ? 'Show top scorers only' : `See all ${cast.length} players`}</button>
+        <p class="sub">Points before any captain bonus. Tap a player for their record.</p>` : ''}
       ${pollCard()}
-
-      <div class="row" style="align-items:baseline;margin-top:8px"><h2>Cast scoreboard</h2><span class="meta">points they've earned</span></div>
-      <div class="chips">
-        ${[['all', `All ${cast.length}`], ['in', 'Still in'], ['out', 'Out']].map(([k, l]) => `<button class="chip" data-action="cast-filter" data-id="${k}" aria-pressed="${f === k}">${l}</button>`).join('')}
-      </div>
-      <div class="standings">
-        ${list.map((p, i) => `<a class="srow ${p.outEp !== null ? 'gone' : ''}" href="#/cast/${p.id}"><span class="rk">${i + 1}</span>${tierBadge(p.tier)}
-          <span class="nm"><b>${esc(p.name)}</b>${S.board.ownership ? `<span class="cell-sub">picked by ${ownPct(p.id)}%</span>` : ''}</span>${statusPill(p.id, p.outEp, p.how, lastShield(p.id))}
-          <span class="pt"><b>${p.pts}</b></span></a>`).join('') || '<div class="srow">No one here yet.</div>'}
-      </div>
-      <p class="sub" style="font-size:12px">Points before any captain bonus. Tap anyone for their episode-by-episode record.</p>
-
-      <h2 style="margin-top:10px">The record</h2>
-      ${eps.length ? `<p class="sub" style="font-size:13px">Missed an episode? Here's what happened, newest first.</p>
-        <div class="record">${eps.map((e) => { const r = S.results.episodes[e]; return `<div class="recep"><span class="recnum">${e}</span><div>
-          <div class="cell-sub">Episode ${e} · ${esc(new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'America/New_York' }).format(new Date(weekOf(e).airAt)))}</div>
-          ${line(icons.dagger, 'Murdered', r.murdered)}${line(icons.door, 'Banished', r.banished)}${line(icons.door, 'Left the game', r.left)}${line(icons.shield, 'Shield', r.shields)}
-          ${!(r.murdered?.length || r.banished?.length || r.left?.length || r.shields?.length) ? '<div class="recline">A quiet night: no one left.</div>' : ''}
-          </div></div>`; }).join('')}</div>
-        ${(S.results.traitors || []).length ? `<div class="card"><b>The original Traitors:</b> ${S.results.traitors.map((id) => esc(nameOf(id))).join(', ')}</div>` : ''}`
-      : '<div class="card">The record starts after the premiere, <b>' + esc(fmt(SEASON.lockAt)) + '</b>.</div>'}
-
-      ${upcoming.length ? `<h2 style="margin-top:10px">Coming up</h2>
-        <div class="standings">${upcoming.slice(0, 3).map((w, i) => `<div class="srow ${i === 0 ? 'me' : ''}"><span class="nm"><b>${w.finale ? 'Finale' : `Episode${w.episodes.length > 1 ? 's' : ''} ${w.episodes.join(' & ')}`}</b></span><span class="cell-sub">${esc(fmt(w.airAt))}</span></div>`).join('')}
-        ${upcoming.length > 3 ? `<div class="srow"><span class="nm"><b>Finale &amp; reunion</b></span><span class="cell-sub">${esc(fmt(WEEKS.at(-1).airAt))}</span></div>` : ''}</div>` : ''}
-      <p class="fine"><a href="#/rules">How the game works</a> · ${DISCLAIMER}</p>`,
+      ${started ? `<h2>What happened</h2>
+        ${eps.map((e) => { const r = S.results.episodes[e]; const any = ['murdered', 'banished', 'left', 'shields', 'recruited'].some((k) => r[k]?.length); return `<div class="card stack"><h2 style="font-size:22px">Episode ${e}</h2>
+          ${any ? `<dl class="facts">${fact('Banished', r.banished)}${fact('Murdered', r.murdered)}${fact('Left', r.left)}${fact('Shield', r.shields)}${fact('Recruited', r.recruited)}</dl>` : '<span>A quiet night. No one left.</span>'}</div>`; }).join('')}
+        ${(S.results.traitors || []).length ? `<div class="card tint pink stack" style="gap:6px"><h2 style="font-size:22px">The original Traitors</h2><b>${names(S.results.traitors)}</b></div>` : ''}` : ''}
+      ${upcoming.length ? `<h2>Coming up</h2><div class="card stack">
+        ${[...upcoming.slice(0, 3), ...(upcoming.length > 3 ? [upcoming.at(-1)] : [])].map((w) => `<div class="breakdown"><b>${w.finale ? 'Finale and reunion' : cap1(epLabel(w))}</b><span>${esc(fmtDay(w.airAt))}</span></div>`).join('')}</div>` : ''}
+      <p class="fine">${DISCLAIMER}</p>`,
   });
 }
 
@@ -638,7 +545,7 @@ function downloadReminders() {
     const eps = w.episodes.join(' & ');
     lines.push('BEGIN:VEVENT', `UID:trust-fund-s5-week${w.week}@thetrustfund.app`, `DTSTAMP:${stamp(new Date())}`,
       `DTSTART:${stamp(start)}`, `DTEND:${stamp(end)}`, 'SUMMARY:The Trust Fund: set your captain',
-      `DESCRIPTION:Episode ${eps} airs at 9 p.m. ET. Set your captain and banishment call before then: ${url}`,
+      `DESCRIPTION:Episode ${eps} airs at 9 p.m. ET. Set your captain and make your calls before then: ${url}`,
       `URL:${url}`, 'BEGIN:VALARM', 'TRIGGER:PT0M', 'ACTION:DISPLAY', 'DESCRIPTION:Set your Trust Fund captain', 'END:VALARM', 'END:VEVENT');
   }
   lines.push('END:VCALENDAR');
@@ -673,7 +580,7 @@ const leagueName = (l, uid) => (uid === S.user?.uid ? 'You' : l.names?.[uid] || 
 const deadlineIso = (ms) => new Date(ms).toISOString();
 const countdownBox = (iso, label) => {
   const [d, h, m] = countdownParts(iso);
-  return `<div data-deadline="${iso}"><div style="font-size:13px;font-weight:700">${label}</div>
+  return `<div data-deadline="${iso}"><div style="font-weight:600">${label}</div>
     <div class="cd"><div><b data-d>${d}</b><span>days</span></div><div><b data-h>${String(h).padStart(2, '0')}</b><span>hours</span></div><div><b data-m>${String(m).padStart(2, '0')}</b><span>min</span></div></div></div>`;
 };
 
@@ -698,15 +605,16 @@ function draftBoardGrid(l, label = 'The board') {
   const order = l.draft.order || l.members;
   const ep = nextEpisode(now()) ?? FINALE_EPISODE;
   const status = castStatus(S.results);
-  return `<h2 style="margin-top:4px">${label}</h2>
-    <div class="dgrid" style="grid-template-columns:72px repeat(${TIERS.length}, minmax(0, 1fr))">
-      <span></span>${TIERS.map((t) => `<span class="dh">T${t.id}</span>`).join('')}
+  const short = ['Headliner', 'Big name', 'Reality', 'Veteran', 'Wildcard'];
+  return `<h2>${label}</h2>
+    <div class="dgrid" style="grid-template-columns:58px repeat(${TIERS.length}, minmax(0, 1fr))">
+      <span></span>${TIERS.map((t, i) => `<span class="dh">${short[i]}</span>`).join('')}
       ${order.map((uid) => {
         const roster = l.draft.status === 'done' ? draftRosterAt(l, uid, ep) : (l.draft.teams?.[uid] || {});
         return `<span class="dname ${uid === S.user.uid ? 'me' : ''}">${esc(leagueName(l, uid))}</span>` + TIERS.map((t) => {
           const id = roster[t.id];
           const out = id && isOutBefore(status, id, ep);
-          return `<span class="dcell ${id ? '' : 'empty'} ${out ? 'out' : ''}" style="${id ? tierColors[t.id - 1] : ''}">${id ? esc(nameOf(id).split(' ')[0]) : ''}</span>`;
+          return `<span class="dcell ${id ? '' : 'empty'} ${out ? 'out' : ''}" ${id ? `style="background:${colorOf(id)}" title="${esc(nameOf(id))}"` : ''}>${id ? esc(nameOf(id).split(' ')[0]) : ''}</span>`;
         }).join('');
       }).join('')}
     </div>`;
@@ -716,29 +624,26 @@ function draftLeagueBody(l) {
   const d = l.draft || {};
   const owner = l.ownerUid === S.user.uid;
   const n = l.members.length;
-  const head = `<div class="card stack">
-    <div class="row"><b>Draft league</b><span class="meta">${d.status === 'waiting' ? `${n} of ${DRAFT_MAX} players` : `${n} players`}</span></div>
-    ${d.status === 'waiting' && n < DRAFT_MAX ? `<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-      <button class="btn primary" data-action="copy-invite" data-id="${esc(l.id)}">Copy invite link</button>
-      <button class="btn" data-action="share" data-id="${esc(l.id)}">Share</button></div>` : ''}
-  </div>`;
+  const hours = d.pickHours || DEFAULT_PICK_HOURS;
 
   if (d.status === 'waiting') {
     const locked = isLocked(now());
-    return `${head}
-      <div class="card stack">
-        <h2>Who's drafting</h2>
-        ${l.members.map((uid, i) => `<div class="row"><span>${i + 1}. <b>${esc(leagueName(l, uid))}</b>${uid === l.ownerUid ? ' <span class="cell-sub">(started the league)</span>' : ''}</span></div>`).join('')}
-        ${n < DRAFT_MAX ? `<span class="sub">Room for ${DRAFT_MAX - n} more. Send the invite link.</span>` : ''}
-      </div>
-      <div class="banner"><b>How the draft works:</b> the order is random, then it snakes (1-2-3-4, 4-3-2-1…). Each pick is one player from a tier you still need, and nobody in the league can pick the same player. You get <b>${d.pickHours || DEFAULT_PICK_HOURS} hour${(d.pickHours || DEFAULT_PICK_HOURS) > 1 ? 's' : ''}</b> per pick, then the best available player is auto-picked. It all has to finish before ${esc(fmt(SEASON.lockAt))}.</div>
-      ${owner ? `<div class="card stack">
+    return `
+      <section class="card stack">
+        <div class="row"><h2>Who's drafting</h2><span class="meta">${n} of ${DRAFT_MAX}</span></div>
+        ${l.members.map((uid) => `<div class="breakdown"><b>${esc(leagueName(l, uid))}</b>${uid === l.ownerUid ? '<span class="sub">started the league</span>' : ''}</div>`).join('')}
+        ${n < DRAFT_MAX ? inviteButtons(l) : ''}
+      </section>
+      ${owner ? `<section class="card stack">
         <label class="field" for="dh">Time per pick
-          <select id="dh" data-action="draft-hours">${PICK_HOURS.map((h) => `<option value="${h}" ${h === (d.pickHours || DEFAULT_PICK_HOURS) ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
+          <select id="dh" data-action="draft-hours">${PICK_HOURS.map((h) => `<option value="${h}" ${h === hours ? 'selected' : ''}>${plural(h, 'hour')}</option>`).join('')}</select></label>
         <button class="btn primary big block" data-action="draft-start" data-id="${esc(l.id)}" ${n < DRAFT_MIN || locked ? 'disabled' : ''}>Start the draft</button>
-        <span class="sub" style="font-size:12px">${locked ? 'The premiere has started, so this league can no longer draft.' : n < DRAFT_MIN ? `You need at least ${DRAFT_MIN} players. Invite a friend.` : 'Once it starts, nobody new can join.'}</span>
+        <span class="sub">${locked ? 'The premiere has started, so this league can no longer draft.' : n < DRAFT_MIN ? `You need at least ${DRAFT_MIN} players. Invite a friend.` : 'Once it starts, nobody new can join.'}</span>
         ${DEMO && n < DRAFT_MAX ? '<button class="btn link" data-action="draft-demo-friends">Demo: add two pretend friends</button>' : ''}
-      </div>` : `<div class="card">Waiting for <b>${esc(leagueName(l, l.ownerUid))}</b> to start the draft.</div>`}`;
+      </section>` : `<div class="card">Waiting for <b>${esc(leagueName(l, l.ownerUid))}</b> to start the draft.</div>`}
+      <section class="card stack"><h2>How the draft works</h2>
+        <span>The order is random, then it snakes: 1-2-3-4, then 4-3-2-1. Each pick is one player from a tier you still need, and nobody in the league can share a player.</span>
+        <span>You get ${plural(hours, 'hour')} per pick. After that, someone is picked for you. It all has to finish before ${esc(fmt(SEASON.lockAt))}.</span></section>`;
   }
 
   if (d.status === 'drafting') {
@@ -747,164 +652,172 @@ function draftLeagueBody(l) {
     const mine = d.turnUid === S.user.uid;
     const need = neededTiers(d, S.user.uid);
     if (!need.includes(S.draftTier)) S.draftTier = need[0] ?? null;
-    const round = Math.floor(d.pickNo / d.order.length) + 1;
     let picker = '';
     if (mine && S.draftTier) {
-      const opts = available(d, S.draftTier);
-      picker = `<div class="tiers" style="grid-template-columns:repeat(${need.length}, minmax(0, 1fr))">${need.map((t) => `<button class="tier ${t === S.draftTier ? 'active' : ''}" data-action="draft-tier" data-id="${t}"><b>T${t}</b><span>${esc(tierById[t].name)}</span></button>`).join('')}</div>
-        <p class="banner" style="margin:0">${esc(tierById[S.draftTier].blurb)}</p>
-        ${S.draftConfirm ? `<div class="card gold stack"><b>Draft ${esc(nameOf(S.draftConfirm))}?</b><span class="sub">Picks are final.</span>
-          <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button class="btn primary" data-action="draft-pick" data-id="${esc(S.draftConfirm)}">Draft them</button><button class="btn" data-action="draft-cancel">Back</button></div></div>` : ''}
-        <div class="stack">${opts.map((p) => `<button class="player" data-action="draft-choose" data-id="${p.id}" aria-pressed="${S.draftConfirm === p.id}"><span><span class="name">${esc(p.name)}</span><br><span class="known">${esc(p.knownFor)}</span></span></button>`).join('')}</div>`;
+      picker = `<div class="tiers" style="grid-template-columns:repeat(${need.length}, minmax(0, 1fr))">${need.map((t) => `<button class="tier ${t === S.draftTier ? 'active' : ''}" data-action="draft-tier" data-id="${t}" aria-pressed="${t === S.draftTier}"><span>${esc(tierById[t].name)}</span></button>`).join('')}</div>
+        <div class="stack" style="gap:10px">${available(d, S.draftTier).map((p) => playerRow(p, `data-action="draft-choose" data-id="${p.id}"`, S.draftConfirm === p.id)
+          + (S.draftConfirm === p.id ? `<div class="two"><button class="btn primary" data-action="draft-pick" data-id="${esc(p.id)}">Draft ${esc(p.name.split(' ')[0])}</button><button class="btn" data-action="draft-cancel">Not yet</button></div><span class="sub">Picks are final.</span>` : '')).join('')}</div>`;
     }
-    return `${head}
-      <section class="countdown">
-        ${mine ? '<div style="font-family:var(--display);font-weight:800;font-size:26px;margin-bottom:4px">Your pick!</div>' : `<div style="font-size:15px;margin-bottom:4px">Waiting on <b>${esc(leagueName(l, d.turnUid))}</b></div>`}
-        ${countdownBox(deadlineIso(d.turnEndsAt), mine ? 'Auto-pick in' : 'They get auto-picked in')}
-        <div style="font-size:13px">Pick ${d.pickNo + 1} of ${totalPicks(d)} · round ${round} of ${TIERS.length}</div>
+    return `
+      <section class="card ${mine ? 'tint peach' : ''}">
+        <h2>${mine ? 'Your pick' : `Waiting on ${esc(leagueName(l, d.turnUid))}`}</h2>
+        ${countdownBox(deadlineIso(d.turnEndsAt), mine ? 'Someone is picked for you in' : 'Someone is picked for them in')}
+        <span>Pick ${d.pickNo + 1} of ${totalPicks(d)}. Order: ${d.order.map((uid) => esc(leagueName(l, uid))).join(', ')}.</span>
       </section>
-      <div class="chips">${d.order.map((uid, i) => `<span class="chip" aria-pressed="${uid === d.turnUid}">${i + 1}. ${esc(leagueName(l, uid))}</span>`).join('')}</div>
       ${picker}
       ${draftBoardGrid(l)}
-      ${d.log?.length ? `<h2>Latest picks</h2><div class="card stack" style="font-size:14px">${d.log.slice(-6).reverse().map((x) => `<span><b>${esc(leagueName(l, x.uid))}</b> drafted ${esc(nameOf(x.id))}${x.auto ? ' <span class="cell-sub">(auto-pick)</span>' : ''}</span>`).join('')}</div>` : ''}`;
+      ${d.log?.length ? `<section class="card stack"><h2>Latest picks</h2>${d.log.slice(-6).reverse().map((x) => `<span><b>${esc(leagueName(l, x.uid))}</b> drafted ${esc(nameOf(x.id))}${x.auto ? ' <span class="sub">(auto-pick)</span>' : ''}</span>`).join('')}</section>` : ''}`;
   }
 
   // Draft finished: standings and the board.
-  const lb = S.leagueBoards[l.id];
-  const started = !!lb?.afterEpisode;
-  const rows = started ? lb.rows : rerank(l.draft.order.map((uid) => ({ uid, name: leagueName(l, uid) === 'You' ? (l.names?.[uid] || 'You') : leagueName(l, uid), total: 0, week: 0, correctWinner: false, alive: null, prevRank: null })));
-  return `${head}
-    <div class="banner row"><span>The draft is done. Set your draft team's captain each week.</span><button class="btn primary" style="flex:none" data-action="team-ctx" data-id="${esc(l.id)}">My draft team</button></div>
-    ${started ? podium(rows) + honours(rows) : ''}
-    ${leaderboard(rows, started ? 'Standings' : 'Members · points start after the premiere').replace(/href="#\/player\/[^"]*"/g, '').replace(/<p class="sub" style="font-size:12px">[^<]*<\/p>/, '<p class="sub" style="font-size:12px">Everyone\'s draft five is on the board below.</p>')}
-    ${draftBoardGrid(l, 'Draft teams')}`;
+  const { rows, started } = leagueRows(l);
+  return `
+    ${standings(rows, started, false)}
+    <button class="btn primary block" data-action="team-ctx" data-id="${esc(l.id)}">Go to my draft team</button>
+    ${started ? lastWeek(rows) : ''}
+    ${draftBoardGrid(l, 'Who has who')}`;
 }
 
 function draftTeamView(l) {
   const uid = S.user.uid;
   const team = draftTeamFor(l, uid, { captains: S.draftCaps[l.id] || {}, classic: S.team });
+  const n = now();
+  const row = (S.leagueBoards[l.id]?.rows || []).find((r) => r.uid === uid);
+  return teamScreen({
+    team, league: l,
+    roster: draftRosterAt(l, uid, nextEpisode(n) ?? FINALE_EPISODE),
+    rankText: row?.rank && S.leagueBoards[l.id]?.afterEpisode ? `${ordinal(row.rank)} in ${esc(l.name)}` : `Your draft team in ${esc(l.name)}`,
+    left: swapsLeft(l, uid),
+    options: (tier) => draftSwapOptions(l, uid, tier, S.results, n),
+    acts: { captain: 'draft-captain', replace: 'draft-replace' },
+    noOne: "No one is left in this tier who isn't already on a team.",
+    footer: `<span class="sub">Your calls, Traitor guesses and winner pick come from your main team and count in every league.</span>
+      <a class="btn block" href="#/leagues" data-action="tab-league" data-id="${esc(l.id)}">See ${esc(l.name)} standings</a>`,
+  });
+}
+
+// One screen for both your main team and a draft team.
+function teamScreen({ team, league, roster, rankText, left, options, acts, noOne, footer = '', top = '', bottom = '' }) {
   const score = scoreTeam(team, S.results);
   const n = now();
   const status = castStatus(S.results);
   const ep = nextEpisode(n) ?? FINALE_EPISODE;
   const week = openWeek(n);
-  const roster = draftRosterAt(l, uid, ep);
+  const started = loggedEpisodes(S.results).length > 0;
   const captain = week ? captainFor(team, week.week, S.results, status) : null;
   const carried = !!captain && captainCarried(team, week.week);
-  const row = (S.leagueBoards[l.id]?.rows || []).find((r) => r.uid === uid);
-  const cards = TIERS.map((tier) => {
+  const isOut = (id) => isOutBefore(status, id, ep) || (status[id]?.outEp !== null && !week);
+  const standing = Object.values(roster).filter((id) => id && !isOut(id)).length;
+  const words = ['No one left', 'One still', 'Two still', 'Three still', 'Four still', 'All five'];
+  const title = !started ? 'Your five<br>are in' : standing ? `${words[standing]}<br>standing` : 'No one left<br>standing';
+
+  const order = [...TIERS].sort((a, b) => Number(roster[b.id] === captain) - Number(roster[a.id] === captain));
+  const cards = order.map((tier) => {
     const id = roster[tier.id];
-    const st = status[id] || {};
-    const out = id && (isOutBefore(status, id, ep) || (st.outEp !== null && !week));
-    const isCap = captain === id;
-    const capBtn = !out && week ? `<button class="cap" data-action="draft-captain" data-id="${id}" aria-pressed="${isCap}" aria-label="${isCap ? esc(nameOf(id)) + ' is captain' : 'Make ' + esc(nameOf(id)) + ' captain'}">C</button>` : '';
-    let replace = '';
-    if (out && week) {
-      if (swapsLeft(l, uid) === 0) replace = `<p class="sub" style="margin:10px 0 0">Empty chair: you've used all ${MAX_REPLACEMENTS} replacements in this league.</p>`;
-      else if (S.replacingTier === tier.id) {
-        const opts = draftSwapOptions(l, uid, tier.id, S.results, n);
-        replace = `<div class="stack" style="margin-top:10px">${opts.map((p) => `<button class="player" data-action="draft-replace" data-tier="${tier.id}" data-id="${p.id}"><span><span class="name">${esc(p.name)}</span><br><span class="known">Nobody in ${esc(l.name)} has them</span></span></button>`).join('') || '<p class="sub">No one is left in this tier who isn\'t already on a team.</p>'}
-          <button class="btn block" data-action="replace-cancel">Cancel</button></div>`;
-      } else replace = `<button class="btn outline-gold block" style="margin-top:10px" data-action="replace-open" data-tier="${tier.id}">Pick a ${esc(tier.name.toLowerCase())} replacement (${swapsLeft(l, uid)} left)</button>`;
+    const pts = plural(score.byPlayer[id] || 0, 'point');
+    if (isOut(id)) {
+      const st = status[id];
+      const head = `<div><h2>${esc(nameOf(id))}</h2><div style="margin-top:6px">${OUT_WORD[st.how] || 'Out'} in episode ${st.outEp} with ${pts}</div></div>`;
+      if (!week) return `<article class="pcard gone">${head}</article>`;
+      if (left === 0) return `<article class="pcard gone">${head}<span class="sub">No swaps left, so this seat stays empty.</span></article>`;
+      if (S.replacingTier === tier.id) {
+        return `<article class="pcard gone wide">${head}<b>Swap in from ${esc(tier.name.toLowerCase())}</b>
+          <div class="stack" style="gap:8px">${options(tier.id).map((p) => playerRow(p, `style="background:var(--night)" data-action="${acts.replace}" data-tier="${tier.id}" data-id="${p.id}"`)).join('') || `<span>${noOne}</span>`}</div>
+          <button class="btn block" data-action="replace-cancel">Cancel</button></article>`;
+      }
+      return `<article class="pcard gone">${head}<button class="btn primary small" data-action="replace-open" data-tier="${tier.id}">Swap (${left} left)</button></article>`;
     }
-    return `<div class="card ${isCap ? 'gold' : out ? 'dashed' : ''}"><div class="row">
-      <div class="stack" style="gap:3px;min-width:0"><span class="tierlabel">Tier ${tier.id} · ${esc(tier.name)}</span><b>${esc(nameOf(id))}</b>
-        <span>${statusPill(id, out ? st.outEp : null, st.how, lastShield(id))}</span></div>
-      <div class="row" style="flex:none"><div class="pts"><b>${score.byPlayer[id] || 0}</b><small>pts</small></div>${capBtn}</div>
-    </div>${replace}</div>`;
+    const flags = playerFlags(id);
+    if (id === captain) {
+      return `<article class="pcard cap tint peach">${portrait(id)}<div><b>Captain, scores double</b><h2 style="margin:2px 0 6px">${esc(nameOf(id))}</h2><div class="ppts">${pts} ${flags}</div>${carried ? '<div style="margin-top:4px">Kept from last week</div>' : ''}</div></article>`;
+    }
+    return `<article class="pcard tint" style="background:${colorOf(id)}">${portrait(id)}<div><h2>${esc(nameOf(id))}</h2><div class="ppts" style="margin-top:4px">${pts}</div>${flags ? `<div style="margin-top:6px">${flags}</div>` : ''}</div>
+      ${week ? `<button class="btn small" data-action="${acts.captain}" data-id="${id}" aria-label="Make ${esc(nameOf(id))} captain">Make captain</button>` : ''}</article>`;
   }).join('');
+
+  const current = new Set(Object.values(roster));
+  const former = Object.entries(score.byPlayer).filter(([id]) => !current.has(id)).reduce((a, [, v]) => a + v, 0);
+  const b = score.bonus;
+  const guesses = team.traitorGuesses || [];
+  const revealed = (S.results.traitors || []).length > 0;
   return layout({
-    title: 'My team',
-    meta: loggedEpisodes(S.results).length ? `After episode ${loggedEpisodes(S.results).at(-1)}` : SEASON.label,
+    bare: true,
+    meta: S.team?.displayName || SEASON.label,
+    sky: true,
     body: `
+      <section class="sky teamhero"><div class="row">
+        <div><h1>${title}</h1><p style="margin:8px 0 0">${rankText}</p></div>
+        <div class="orb"><b class="${score.total > 99 ? 'long' : ''}">${score.total}</b><span>point${score.total === 1 ? '' : 's'}</span></div></div>${ridgeArt}</section>
       ${teamSwitcher()}
-      <section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
-        <div class="inner">
-          <div><div class="label">${esc(l.name)} · draft team</div><div class="big">${score.total}</div>${row?.week ? `<div class="note" style="color:#A6E8C8;font-weight:700">+${row.week} this week</div>` : ''}</div>
-          <div style="text-align:right"><div class="label">In ${esc(l.name)}</div><div class="mid">${row?.rank ? ordinal(row.rank) : '—'}</div></div>
-        </div></section>
+      ${top}
+      ${week && !captain ? '<div class="banner"><b>You need a captain this week.</b> Pick one below and they\'ll score double.</div>' : ''}
+      <div class="two five">${cards}</div>
+      ${former ? `<p class="sub">Plus ${plural(former, 'point')} from players you've swapped out.</p>` : ''}
+      ${week ? callCards(week, status) : '<div class="banner">The season is over. Thanks for playing!</div>'}
       ${recapCard(team)}
-      ${week ? `<section class="countdown">${countdownBox(week.airAt, `${week.episodes.length > 1 ? 'Episodes ' + week.episodes.join(' & ') : 'Episode ' + week.episodes[0]} locks in`)}
-        <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b>${carried ? ' <span style="opacity:.75">(kept from last week)</span>' : ''}</div></section>` : ''}
-      ${banishCallCard(S.team, week, status, true)}
-      <div class="row"><h2>Your draft five</h2><span class="meta">${swapsLeft(l, uid)} of ${MAX_REPLACEMENTS} replacements left</span></div>
-      ${cards}
+      ${started ? `<section class="card stack"><h2>Where your ${score.total} came from</h2>
+        <div class="breakdown"><span>Your players</span><b>${score.playerPoints}</b></div>
+        <div class="breakdown"><span>${revealed ? `Traitors named: ${b.traitorHits}` : 'Traitors named'}</span><b>${b.traitorPoints}</b></div>
+        <div class="breakdown"><span>Banishments called: ${b.banishHits}</span><b>${b.banishPoints}</b></div>
+        <div class="breakdown"><span>Murders called: ${b.murderHits}</span><b>${b.murderPoints}</b></div>
+      </section>` : ''}
       ${stackCard(team)}
-      ${bonusSummary(S.team, score.bonus)}
-      <span class="sub" style="font-size:12px">Traitor guesses and your winner pick are set on your main team before the premiere and count in every league.</span>
-      <a class="btn block" href="#/leagues" data-action="tab-league" data-id="${esc(l.id)}">See ${esc(l.name)} standings</a>`,
+      <section class="card stack"><h2>Before the premiere, you said</h2>
+        <div class="breakdown"><span>Winner</span><b>${esc(nameOf(team.winnerPick))}</b></div>
+        <div class="breakdown"><span>Traitors</span><b style="text-align:right">${guesses.length ? guesses.map((id) => esc(nameOf(id)) + (revealed ? (S.results.traitors.includes(id) ? ' ✓' : ' ✗') : '')).join(', ') : 'No guesses'}</b></div>
+      </section>
+      ${bottom}${footer}`,
   });
 }
 
 // The weekly banishment call. There's one call per week, shared by your main team and every
 // draft league, so the same dropdown appears on each team tab.
-function banishCallCard(t, week, status, shared = false) {
-  if (!week || !t) return '';
-  const call = t.banishCalls?.[week.week] || '';
+// The two weekly calls. They're shared by your main team and every draft league.
+const CALLS = {
+  banish: { field: 'banishCalls', q: 'Who gets banished?', points: POINTS.banishCall, tint: 'mint' },
+  murder: { field: 'murderCalls', q: 'Who gets murdered?', points: POINTS.murderCall, tint: 'pink' },
+};
+function callCards(week, status) {
+  if (!S.team) return '';
   const stillIn = PLAYERS.filter((p) => !isOutBefore(status, p.id, week.episodes[0])).sort((a, b) => a.name.localeCompare(b.name));
-  return `<div class="card stack">
-    <label class="field" for="banish">Call the banishment: who goes home at the round table this week?
-      <select id="banish" data-action="banish-call"><option value="">Make your call</option>
-      ${stillIn.map((p) => `<option value="${p.id}" ${call === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-    <span class="sub">+${POINTS.banishCall} if you're right. Locks with your captain, ${esc(fmt(week.airAt))}.${shared ? ' One call a week: it counts for your main team and every league you\'re in.' : ''}</span>
-  </div>`;
+  return `<div class="sectionhead"><h2 style="font-size:28px">This Thursday's calls</h2>
+      <p style="margin:6px 0 0">Your captain and both calls lock ${esc(fmt(week.airAt))}.</p></div>
+    ${Object.entries(CALLS).map(([k, c]) => `<div class="card tint ${c.tint} call"><label for="call-${k}">${c.q}</label>
+      <select id="call-${k}" data-action="weekly-call" data-id="${k}"><option value="">No call yet</option>
+      ${stillIn.map((p) => `<option value="${p.id}" ${S.team[c.field]?.[week.week] === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <span>+${c.points} if you're right</span></div>`).join('')}`.replace("This Thursday's calls", new Date(week.airAt) - now() < 7 * 86400000 ? "This Thursday's calls" : `Calls for ${epLabel(week)}`);
 }
 
-function bonusSummary(t, b) {
-  const guesses = t?.traitorGuesses || [];
-  const traitors = S.results.traitors || [];
-  const revealed = traitors.length > 0;
-  return `<div class="card stack">
-    <div class="row"><h2>Bonus calls</h2><b>${b.traitorPoints + b.banishPoints} pts</b></div>
-    <span class="sub">Traitors: ${guesses.length ? guesses.map((id) => esc(nameOf(id)) + (revealed ? (traitors.includes(id) ? ' ✓' : ' ✗') : '')).join(', ') : 'no guesses'}${revealed ? ` · ${b.traitorHits} right` : ' · revealed in the premiere'}</span>
-    <span class="sub">Banishment calls right: ${b.banishHits}</span>
-    ${t?.winnerPick ? `<span class="sub">Winner pick: ${esc(nameOf(t.winnerPick))}</span>` : ''}
-  </div>`;
-}
 
 // ---- How your team did: the latest week, and against every possible team ----
-const EVENT = { survived: 'survived', shield: 'won a shield', murdered: 'murdered', banished: 'banished', left: 'left the game', finalist: 'made the finale', winner: 'won the season!' };
+const EVENT = { survived: 'survived', shield: 'won a shield', recruited: 'recruited as a Traitor', murdered: 'murdered', banished: 'banished', left: 'left the game', finalist: 'made the finale', winner: 'won the season' };
 const pctLine = (b) => (b.matchedBest ? 'You matched the best possible five' : `Better than ${b.pct}% of all possible teams`);
-const bestFive = (ids, pts) => `<div class="chips" style="margin-top:2px">${ids.map((id) => `<span class="chip" style="${tierColors[playerById[id].tier - 1]};border-color:var(--ink)">${esc(nameOf(id))}</span>`).join('')}</div>`;
+const bestFive = (ids) => `<div class="chips">${ids.map((id) => `<span class="chip mini">${esc(nameOf(id))}</span>`).join('')}</div>`;
 
 function recapCard(team) {
   const r = weekRecap(team, S.results);
   if (!r) return '';
-  const label = r.episodes.length > 1 ? `Episodes ${r.episodes.join(' & ')}` : `Episode ${r.episodes[0]}`;
-  const rows = r.players
-    .sort((a, b) => b.pts - a.pts)
-    .map((p) => {
-      const what = [...new Set(p.events)].map((e) => EVENT[e] || e).join(', ');
-      const out = p.events.some((e) => ['murdered', 'banished', 'left'].includes(e));
-      return `<div class="row" style="font-size:14px;align-items:flex-start;gap:10px">
-        <span><b>${esc(nameOf(p.id))}</b>${p.captain ? ' <span class="pill">Captain ×2</span>' : ''}<br><span class="sub" style="font-size:13px;${out ? 'color:var(--crimson);font-weight:600' : ''}">${esc(what)}</span></span>
-        <b style="flex:none">${p.pts ? '+' + p.pts : '0'}</b></div>`;
-    }).join('');
-  const callRow = r.call ? `<div class="row" style="font-size:14px"><span>Banishment call: <b>${esc(nameOf(r.call))}</b> ${r.callHit ? '✓' : '✗'}</span><b>${r.callHit ? '+' + r.callPoints : '0'}</b></div>` : '';
-  const traitorRow = r.traitorPoints ? `<div class="row" style="font-size:14px"><span>Traitors you named</span><b>+${r.traitorPoints}</b></div>` : '';
-  return `<section class="card gold stack">
-    <div class="row"><h2>${label}</h2><b style="font-family:var(--display);font-size:24px">+${r.total}</b></div>
-    ${rows || '<span class="sub">None of your players were in the game.</span>'}
-    ${callRow}${traitorRow}
-    <div style="border-top:2px dashed #2A1B1033;padding-top:10px" class="stack">
-      <b>${pctLine(r.bench)} this week</b>
-      <span class="sub" style="font-size:13px">${r.bench.matchedBest ? 'Nobody could have done better with any five players' : `Your players scored +${r.players.reduce((a, p) => a + p.base, 0)} and the best possible five scored +${r.bench.bestPts}`} (before captain and calls):</span>
-      ${bestFive(r.bench.best)}
-    </div>
+  const callRow = (label, c) => (c.id ? `<div class="breakdown"><span>${label}: ${esc(nameOf(c.id))} ${c.hit ? '✓' : '✗'}</span><b>${c.hit ? '+' + c.points : '0'}</b></div>` : '');
+  return `<section class="card stack">
+    <div class="row"><h2>${cap1(epLabel(r))}</h2><b class="num" style="font-size:30px;color:#FFB08A">${plus(r.total)}</b></div>
+    ${r.players.sort((a, b) => b.pts - a.pts).map((p) => `<div class="breakdown"><span><b>${esc(nameOf(p.id))}</b><br><span class="sub">${esc(cap1([...new Set(p.events)].map((e) => EVENT[e] || e).join(', ')))}${p.captain ? '. Captain, doubled' : ''}</span></span><b>${p.pts ? '+' + p.pts : '0'}</b></div>`).join('') || '<span>None of your players were in the game.</span>'}
+    ${callRow('Banishment call', r.banish)}${callRow('Murder call', r.murder)}
+    ${r.traitorPoints ? `<div class="breakdown"><span>Traitors you named</span><b>+${r.traitorPoints}</b></div>` : ''}
+    <div class="gloss"><b>${pctLine(r.bench)} this week.</b>
+      <div class="sub">${r.bench.matchedBest ? 'Nobody could have done better with any five players.' : `Your players scored ${r.players.reduce((a, p) => a + p.base, 0)}. The best possible five scored ${r.bench.bestPts}, before captains and calls:`}</div></div>
+    ${r.bench.matchedBest ? '' : bestFive(r.bench.best)}
   </section>`;
 }
 
 function stackCard(team) {
   const b = seasonBench(team, S.results);
   if (!b) return '';
-  const bar = Math.max(4, Math.min(100, b.pct));
   return `<section class="card stack">
-    <div class="row"><h2>How you stack up</h2><span class="meta">season so far</span></div>
-    <p style="margin:0"><b>${b.matchedBest ? `Your five is tied for the best of all ${b.total.toLocaleString()} teams anyone could have picked.` : `Your five has beaten ${b.pct}% of the ${b.total.toLocaleString()} teams anyone could have picked.`}</b></p>
-    <div class="gapbar" style="background:#2A1B1018;border-color:var(--ink)"><i style="width:${b.matchedBest ? 100 : bar}%"></i></div>
-    <span class="sub" style="font-size:13px">Your players: ${b.mine} pts · best possible five: ${b.bestPts} pts. Captains and bonus calls aren't counted here, so every team is measured the same way.</span>
-    <div class="stack" style="gap:6px">${b.picks.map((p) => `<div class="row" style="font-size:14px"><span>${esc(nameOf(p.id))} <span class="cell-sub">· ${esc(tierById[playerById[p.id].tier].name)}</span></span><span><b>${ordinal(p.rank)}</b> <span class="cell-sub">of ${p.of} · ${p.pts} pts</span></span></div>`).join('')}</div>
-    <span class="sub" style="font-size:13px">The best five in hindsight:</span>
+    <h2>How you stack up</h2>
+    <span>${b.matchedBest ? `Your five is tied for the best of all ${b.total.toLocaleString()} teams anyone could have picked.` : `Your five has beaten ${b.pct}% of the ${b.total.toLocaleString()} teams anyone could have picked.`}</span>
+    <div class="bar"><i style="width:${b.matchedBest ? 100 : Math.max(4, Math.min(100, b.pct))}%"></i></div>
+    ${b.picks.map((p) => `<div class="breakdown"><span>${esc(nameOf(p.id))}</span><span>${ordinal(p.rank)} of ${p.of} in their tier</span></div>`).join('')}
+    <span class="sub">The best five in hindsight:</span>
     ${bestFive(b.best)}
   </section>`;
 }
@@ -930,158 +843,37 @@ function teamView() {
   if (ctxLeague) return draftTeamView(ctxLeague);
   const t = S.team;
   const n = now();
-  const me = { score: scoreTeam(t, S.results), rank: myRow()?.rank ?? '—' };
-  const status = castStatus(S.results);
-  const ep = nextEpisode(n) ?? FINALE_EPISODE;
-  const week = openWeek(n);
-  const roster = rosterAt(t, ep);
-  const captain = week ? captainFor(t, week.week, S.results, status) : null;
-  const carried = !!captain && captainCarried(t, week.week);
-  const lastEp = loggedEpisodes(S.results).at(-1);
-  const lastShields = lastEp ? S.results.episodes[lastEp].shields || [] : [];
   const locked = isLocked(n);
-
-  const cards = TIERS.map((tier) => {
-    const id = roster[tier.id];
-    const st = status[id] || {};
-    const out = isOutBefore(status, id, ep) || (st.outEp !== null && !week);
-    const pill = out
-      ? `<span class="pill out">${{ murdered: 'Murdered', banished: 'Banished', left: 'Left the game' }[st.how] || 'Out'} · Ep ${st.outEp}</span>`
-      : lastShields.includes(id) ? `<span class="pill shield">Won a shield · Ep ${lastEp}</span>` : '<span class="pill">In the castle</span>';
-    const isCap = captain === id;
-    const capBtn = !out && week
-      ? `<button class="cap" data-action="captain" data-id="${id}" aria-pressed="${isCap}" aria-label="${isCap ? esc(nameOf(id)) + ' is captain' : 'Make ' + esc(nameOf(id)) + ' captain'}">C</button>` : '';
-    let replace = '';
-    if (out && week && replacementsLeft(t) === 0) {
-      replace = `<p class="sub" style="margin:10px 0 0">Empty chair: you've used all ${MAX_REPLACEMENTS} replacements.</p>`;
-    } else if (out && week) {
-      if (S.replacingTier === tier.id) {
-        const opts = eligibleReplacements(t, tier.id, S.results, n).map((p) =>
-          `<button class="player" data-action="replace" data-tier="${tier.id}" data-id="${p.id}"><span><span class="name">${esc(p.name)}</span><br><span class="known">${esc(p.knownFor)}</span></span></button>`).join('');
-        replace = `<div class="stack" style="margin-top:10px">${opts || '<p class="sub">No one is left in this tier.</p>'}
-          <button class="btn block" data-action="replace-cancel">Cancel</button></div>`;
-      } else {
-        replace = `<button class="btn outline-gold block" style="margin-top:10px" data-action="replace-open" data-tier="${tier.id}">Pick a ${esc(tier.name.toLowerCase())} replacement (${replacementsLeft(t)} left)</button>`;
-      }
-    }
-    return `<div class="card ${isCap ? 'gold' : out ? 'dashed' : ''}">
-      <div class="row">
-        <div class="stack" style="gap:3px;min-width:0">
-          <span class="tierlabel">Tier ${tier.id} · ${esc(tier.name)}</span>
-          <b>${esc(nameOf(id))}</b>
-          <span>${pill}</span>
-        </div>
-        <div class="row" style="flex:none">
-          <div class="pts"><b>${me.score.byPlayer[id] || 0}</b><small>pts</small></div>${capBtn}
-        </div>
-      </div>${replace}</div>`;
-  }).join('');
-
-  const current = new Set(Object.values(roster));
-  const formerPts = Object.entries(me.score.byPlayer).filter(([id]) => !current.has(id)).reduce((a, [, v]) => a + v, 0);
-
-  const banners = [];
-  if (!locked) {
-    banners.push(`<div class="banner row"><span>Teams lock <b>${esc(fmt(SEASON.lockAt))}</b>. You can still change your picks.</span>
-      <a href="#/pick" class="btn" style="flex:none">Edit</a></div>`);
-  }
-  if (week) {
-    const eps = week.episodes.length > 1 ? `episodes ${week.episodes.join(' & ')}` : `episode ${week.episodes[0]}`;
-    const [d, h, m] = countdownParts(week.airAt);
-    const call = t.banishCalls?.[week.week];
-    banners.push(`<section class="countdown" data-deadline="${week.airAt}">
-      <div style="font-size:13px;font-weight:700">${eps[0].toUpperCase() + eps.slice(1)} locks in</div>
-      <div class="cd"><div><b data-d>${d}</b><span>days</span></div><div><b data-h>${String(h).padStart(2, '0')}</b><span>hours</span></div><div><b data-m>${String(m).padStart(2, '0')}</b><span>min</span></div></div>
-      <div style="font-size:13px">Captain: <b>${captain ? esc(nameOf(captain)) : 'not picked yet. Tap C below'}</b>${carried ? ' <span style="opacity:.75">(kept from last week)</span>' : ''} · Banishment call: <b>${call ? esc(nameOf(call)) : 'not made yet'}</b></div>
-    </section>`);
-  } else {
-    banners.push('<div class="banner">The season is over. Thanks for playing!</div>');
-  }
-  const banner = banners.join('');
-
-  // Where you stand against the leader (first private league if you have one).
-  let gap = null;
+  // Where you stand in your first classic league, or overall.
+  let rankText = locked ? 'Points land the morning after each episode' : `Teams lock ${esc(fmt(SEASON.lockAt))}`;
   if (S.board.afterEpisode) {
-    const lg = S.leagues[0];
-    const byUid = Object.fromEntries((S.board.rows || []).map((r) => [r.uid, r]));
-    const rows = lg ? rerank(lg.members.map((u) => byUid[u]).filter(Boolean)) : (S.board.rows || []);
+    const lg = S.leagues.find((l) => !isDraft(l) && l.members.length > 1);
+    const rows = lg ? leagueRows(lg).rows : (S.board.rows || []);
     const mine = rows.find((r) => r.uid === S.user.uid);
-    const lead = rows[0];
-    if (mine && lead) {
-      const behind = lead.total - mine.total;
-      gap = { league: lg?.name, rank: mine.rank, prevRank: mine.prevRank, bar: rows.length > 1, pct: lead.total ? Math.round((mine.total / lead.total) * 100) : 100,
-        text: lead.uid === S.user.uid ? `You're in the lead${rows[1] ? ` by ${lead.total - rows[1].total}` : ''}` : `${behind} pts behind ${esc(lead.name)} (1st)` };
-    }
+    if (mine) rankText = `${ordinal(mine.rank)} ${lg ? `in ${esc(lg.name)}` : 'overall'}`;
   }
-
-  // Weekly banishment call.
-  const callCard = banishCallCard(t, week, status);
-
-  // Bonus calls so far.
-  const b = me.score.bonus;
-  const guesses = t.traitorGuesses || [];
-  const revealed = (S.results.traitors || []).length > 0;
-  const bonusCard = `<div class="card stack">
-    <div class="row"><h2>Bonus calls</h2><b>${b.traitorPoints + b.banishPoints} pts</b></div>
-    <span class="sub">Traitors: ${guesses.length ? guesses.map((id) => esc(nameOf(id)) + (revealed ? ((S.results.traitors || []).includes(id) ? ' ✓' : ' ✗') : '')).join(', ') : 'no guesses'}${revealed ? ` · ${b.traitorHits} right` : ' · revealed in the premiere'}</span>
-    <span class="sub">Banishment calls right: ${b.banishHits}</span>
-  </div>`;
-
-  return layout({
-    title: 'My team',
-    meta: lastEp ? `After episode ${lastEp}` : SEASON.label,
-    body: `
-      ${teamSwitcher()}
-      <section class="hero-card oak">
-        <div class="tapestry" style="height:12px"></div>
-        <div class="inner">
-          <div><div class="label">Your points</div><div class="big">${me.score.total}</div>
-            ${myRow()?.week ? `<div class="note" style="color:#A6E8C8;font-weight:700">+${myRow().week} this week</div>` : ''}
-            <div class="note">${me.score.bonus.traitorPoints + me.score.bonus.banishPoints ? `incl. ${me.score.bonus.traitorPoints + me.score.bonus.banishPoints} from bonus calls` : 'Winner pick: ' + esc(nameOf(t.winnerPick))}</div></div>
-          <div style="text-align:right"><div class="label">${gap?.league ? esc(gap.league) : 'Overall'}</div><div class="mid">${gap?.rank ? ordinal(gap.rank) : (S.board.afterEpisode && me.rank !== '—' ? '#' + me.rank : '—')} ${gap ? moveTag({ rank: gap.rank, prevRank: gap.prevRank }).replace('class="mv', 'class="mv onoak') : ''}</div></div>
-        </div>
-        ${gap?.bar ? `<div class="gap"><div class="row" style="font-size:12px;color:var(--on-oak-muted)"><span>You</span><span>${gap.text}</span></div><div class="gapbar"><i style="width:${gap.pct}%"></i></div></div>` : ''}
-      </section>
-      ${recapCard(t)}
-      ${banner}
-      ${S.joinLeague ? joinCard() : ''}
-      ${callCard}
-      ${pollCard()}
-      <div class="row"><h2>Your five</h2><span class="meta">${replacementsLeft(t)} of ${MAX_REPLACEMENTS} replacements left</span></div>
-      ${cards}
-      ${formerPts ? `<p class="sub">Plus ${formerPts} pts from players you've replaced.</p>` : ''}
-      ${stackCard(t)}
-      ${bonusCard}
-      ${week ? `<section class="card stack">
-        <div class="row" style="justify-content:flex-start;gap:10px">${icons.calendar}<div><b>Never miss a captain</b><div class="sub" style="font-size:13px">A Thursday 7 p.m. ET reminder in your calendar, every week until the finale.</div></div></div>
-        <button class="btn block" data-action="calendar">Add reminders to my calendar</button>
-        <span class="sub" style="font-size:11px">Downloads a calendar file. We don't get your email or send notifications.</span>
-      </section>` : ''}
-      ${!isStandalone() && !a2hsDismissed() ? `<section class="banner row" style="border-style:dashed">
-        <span class="appicon">tf.</span><span style="flex:1"><b>Put it on your home screen.</b> On iPhone: tap Share, then <i>Add to Home Screen</i>. On Android: menu ⋮, then <i>Add to Home screen</i>.</span>
-        <button class="btn link" data-action="a2hs-ok">Got it</button></section>` : ''}
-      <p class="fine" style="text-align:left">Survive an episode +1 · Win a shield +3 · Make the finale +5 · Win +10 · Captain ×2 · Each Traitor named +3 · Banishment called +2</p>`,
+  return teamScreen({
+    team: t,
+    roster: rosterAt(t, nextEpisode(n) ?? FINALE_EPISODE),
+    rankText,
+    left: replacementsLeft(t),
+    options: (tier) => eligibleReplacements(t, tier, S.results, n),
+    acts: { captain: 'captain', replace: 'replace' },
+    noOne: 'No one is left in this tier.',
+    top: `${S.joinLeague ? joinCard() : ''}${locked ? '' : '<a href="#/pick" class="btn block">Change my picks</a>'}`,
+    bottom: `${openWeek(n) ? `<section class="card stack"><h2>Never miss a captain</h2><span>Add a Thursday 7 p.m. ET reminder to your calendar, every week until the finale.</span>
+        <button class="btn block" data-action="calendar">Add reminders to my calendar</button><span class="sub">This downloads a calendar file. We don't send notifications.</span></section>` : ''}
+      ${!isStandalone() && !a2hsDismissed() ? `<section class="card stack"><h2>Put it on your home screen</h2>
+        <span>On iPhone, tap Share, then Add to Home Screen. On Android, open the ⋮ menu, then Add to Home screen.</span>
+        <button class="btn block" data-action="a2hs-ok">Got it</button></section>` : ''}`,
   });
 }
 
 const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 >> 3 ^ 1) && n % 10] || 'th');
-const candleRow = (n) => n == null ? '' : `<span class="candlerow" aria-label="${n} of 5 still in">${[0, 1, 2, 3, 4].map((i) => `<i class="cdl ${i < n ? 'on' : 'off'}"></i>`).join('')}</span>`;
 const moveTag = (r) => {
-  if (r.prevRank == null || r.rank == null) return '<span class="mv"></span>';
-  const d = r.prevRank - r.rank;
-  return d > 0 ? `<span class="mv up">▲${d}</span>` : d < 0 ? `<span class="mv down">▼${-d}</span>` : '<span class="mv">–</span>';
+  const d = r.prevRank == null || r.rank == null ? 0 : r.prevRank - r.rank;
+  return d ? `<span class="mv" aria-label="${d > 0 ? 'up' : 'down'} ${Math.abs(d)}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span>` : '';
 };
-const allEpisodes = WEEKS.flatMap((w) => w.episodes);
-function seasonTrack() {
-  const done = loggedEpisodes(S.results).length;
-  const w = openWeek(now());
-  return `<div class="track">${allEpisodes.slice(0, -1).map((e, i) => `<span class="tdot ${i < done ? 'done' : i === done ? 'next' : ''}"></span>`).join('')}<span class="tcrown">${icons.crown}</span></div>
-    <div class="sub" style="font-size:12px">Episode ${done} of ${allEpisodes.length} done${w ? ` · next episode ${esc(fmt(w.airAt))}` : ''}</div>`;
-}
-
-function myRow() {
-  return (S.board.rows || []).find((r) => r.uid === S.user?.uid);
-}
 
 // Re-rank a subset of saved leaderboard rows (a private league) with the same tiebreaker.
 function rerank(rows) {
@@ -1099,87 +891,89 @@ function rerank(rows) {
   return now.sorted.map((r) => ({ ...r, rank: now.out[r.uid], prevRank: hasPrev ? prev[r.uid] : null }));
 }
 
-function leaderboard(rows, caption) {
-  if (!rows.length) return '<p class="sub">No teams yet.</p>';
-  const started = !!S.board.afterEpisode;
+// Rows for one league: saved leaderboard rows re-ranked, or members at zero before the premiere.
+function leagueRows(l) {
+  const blank = (uid) => ({ uid, name: l.names?.[uid] || 'Player', total: 0, week: 0, correctWinner: false, captain: null, alive: null, prevRank: null });
+  if (isDraft(l)) {
+    const lb = S.leagueBoards[l.id];
+    return lb?.afterEpisode ? { rows: lb.rows, started: true } : { rows: rerank((l.draft.order || l.members).map(blank)), started: false };
+  }
+  const byUid = Object.fromEntries((S.board.rows || []).map((r) => [r.uid, r]));
+  return { rows: rerank(l.members.map((uid) => byUid[uid] || blank(uid))), started: !!S.board.afterEpisode };
+}
+
+const TOWER_MAX = 190;
+function towers(rows) {
+  let top = rows.slice(0, 5);
+  const mine = rows.find((r) => r.uid === S.user.uid);
+  if (mine && !top.includes(mine)) top = [...top.slice(0, 4), mine];
+  const most = Math.max(1, ...top.map((r) => r.total));
+  const label = (r) => (r.uid === S.user.uid ? 'You' : r.name);
+  return {
+    sky: `<div class="towers">${top.map((r) => `<div><b>${r.total}</b>${towerArt(Math.max(12, Math.round((r.total / most) * TOWER_MAX)), r.alive ?? 0, r.uid === S.user.uid)}</div>`).join('')}</div>`,
+    names: `<div class="townames">${top.map((r) => `<span>${esc(label(r))}</span>`).join('')}</div>`,
+  };
+}
+
+function standings(rows, started, linked = true, limit = 50) {
+  if (!rows.length) return '<div class="card">No teams yet.</div>';
   const meIdx = rows.findIndex((r) => r.uid === S.user.uid);
-  let shown = rows.slice(0, 50);
-  if (meIdx >= 50) shown = [...shown, rows[meIdx]];
-  const canOpen = isLocked(now());
-  return `<div class="row" style="align-items:baseline"><h2>${esc(caption)}</h2>${started ? '<span class="meta">candles = players still in</span>' : ''}</div>
-    <div class="standings">
-      <div class="srow head"><span class="rk">#</span>${started ? '<span class="mv">±</span>' : ''}<span class="nm">Player</span>${started ? '<span>Team</span>' : ''}<span class="pt">Pts</span></div>
-      ${shown.map((r) => {
-        const me = r.uid === S.user.uid;
-        const inner = `<span class="rk">${started ? r.rank ?? '—' : '—'}</span>${started ? moveTag(r) : ''}
-          <span class="nm"><b>${esc(r.name)}${me ? ' (you)' : ''}</b>${r.captain ? `<small>C: ${esc(nameOf(r.captain))}</small>` : ''}</span>
-          ${started ? candleRow(r.alive) : ''}
-          <span class="pt"><b>${r.total ?? 0}</b>${started && r.week ? `<small>+${r.week}</small>` : ''}</span>`;
-        return canOpen ? `<a class="srow ${me ? 'me' : ''}" href="#/player/${encodeURIComponent(r.uid)}">${inner}</a>` : `<div class="srow ${me ? 'me' : ''}">${inner}</div>`;
-      }).join('')}
-    </div>
-    ${canOpen ? '<p class="sub" style="font-size:12px">Tap anyone to see their five. Captains show once the episode has aired.</p>' : '<p class="sub" style="font-size:12px">Everyone\'s picks are revealed when teams lock at the premiere.</p>'}
-    ${S.board.rows?.length && meIdx === -1 && S.team ? '<p class="sub">You\'ll appear here after the next leaderboard update.</p>' : ''}`;
+  let shown = rows.slice(0, limit);
+  if (meIdx >= limit) shown = [...shown, rows[meIdx]];
+  const canOpen = linked && isLocked(now());
+  const t = started ? towers(rows) : null;
+  return `${t ? `<div class="sky">${t.sky}</div>${t.names}` : ''}
+    <div class="stack" style="gap:8px">${shown.map((r) => {
+      const me = r.uid === S.user.uid;
+      const from = r.calls != null ? `${r.total - r.calls} from players, ${r.calls} from calls` : r.week ? `+${r.week} last week` : '';
+      const inner = `${started ? `<span class="n">${r.rank ?? ''}</span>` : ''}<span class="who"><b>${esc(me ? 'You' : r.name)} ${started ? moveTag(r) : ''}</b>${started ? `<small>${from}</small>` : ''}</span>
+        ${started ? `<span style="text-align:right"><span class="total">${r.total}</span>${lits(r.alive)}</span>` : ''}`;
+      return canOpen ? `<a class="rank ${me ? 'me' : ''}" href="#/player/${encodeURIComponent(r.uid)}">${inner}</a>` : `<div class="rank ${me ? 'me' : ''}">${inner}</div>`;
+    }).join('')}</div>
+    ${!linked ? '' : canOpen ? `<p class="sub">${started ? 'Lit windows are players still in the castle. ' : ''}Tap anyone to see their five.</p>` : '<p class="sub">Picks are revealed when teams lock at the premiere.</p>'}`;
 }
 
-function podium(rows) {
-  const top = rows.slice(0, 3);
-  if (!top.length) return '';
-  const label = (r) => esc(r.uid === S.user.uid ? 'You' : r.name);
-  const col = (r, place) => (!r ? '<div></div>' : `<div class="pcol p${place}">${place === 1 ? icons.crown : ''}
-    <div class="pname">${label(r)}</div><div class="pod-sub">${r.total} pts</div><div class="pod">${place}</div></div>`);
-  return `<section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
-    <div class="podium">${col(top[1], 2)}${col(top[0], 1)}${col(top[2], 3)}</div></section>`;
+
+function lastWeek(rows) {
+  if (!rows.length) return '';
+  const nm = (r) => (r.uid === S.user.uid ? 'You' : r.name);
+  const list = (l) => esc(l.slice(0, 3).map(nm).join(', ') + (l.length > 3 ? ` and ${l.length - 3} more` : ''));
+  const best = Math.max(...rows.map((r) => r.week || 0));
+  const banish = rows.filter((r) => r.called), murder = rows.filter((r) => r.calledMurder);
+  const line = (l, t, p) => (l.length ? `<div class="breakdown"><span>${list(l)} ${t}</span><b style="color:#FFB08A">+${p}</b></div>` : '');
+  return `<section class="card stack"><h2>Last Thursday</h2>
+    ${line(rows.filter((r) => (r.week || 0) === best), 'scored the most', best)}
+    ${line(murder, 'called the murder', POINTS.murderCall)}
+    ${line(banish, 'called the banishment', POINTS.banishCall)}
+    ${!murder.length && !banish.length ? '<span>Nobody called the banishment or the murder.</span>' : ''}</section>`;
 }
 
-function honours(rows) {
-  if (!S.board.afterEpisode || !rows.length) return '';
-  const top = [...rows].sort((x, y) => (y.week || 0) - (x.week || 0))[0];
-  const callers = rows.filter((r) => r.called).map((r) => (r.uid === S.user.uid ? 'You' : r.name));
-  const most = Math.max(...rows.map((r) => r.alive ?? 0));
-  const standing = rows.filter((r) => (r.alive ?? 0) === most).map((r) => (r.uid === S.user.uid ? 'You' : r.name));
-  const nameList = (l) => esc(l.slice(0, 3).join(', ') + (l.length > 3 ? ` +${l.length - 3}` : ''));
-  return `<h2>This week's honours</h2>
-    <div class="honour" style="box-shadow:3px 3px 0 var(--gold)">${icons.crown}<span><b>Top scorer:</b> ${esc(top.uid === S.user.uid ? 'You' : top.name)} (+${top.week || 0})</span></div>
-    ${callers.length ? `<div class="honour" style="box-shadow:3px 3px 0 var(--crimson)">${icons.target}<span><b>Called the banishment:</b> ${nameList(callers)}</span></div>` : ''}
-    <div class="honour" style="box-shadow:3px 3px 0 var(--emerald)">${candleRow(most)}<span><b>Still standing:</b> ${nameList(standing)} (${most} of 5 in)</span></div>`;
-}
+const inviteButtons = (l) => `<div class="two"><button class="btn primary" data-action="share" data-id="${esc(l.id)}">Text an invite</button><button class="btn" data-action="copy-invite" data-id="${esc(l.id)}">Copy link</button></div>`;
 
 function joinCard() {
   const l = S.joinLeague;
   if (l.members?.includes(S.user.uid)) return '';
-  return `<div class="card gold stack"><b>You're invited to ${esc(l.name)}</b>
-    <span class="sub">${plural(l.members?.length || 0, 'player')}. Your one team counts in every league you join.</span>
-    <button class="btn primary block" data-action="join" data-id="${esc(l.id)}">Join league</button></div>`;
+  return `<div class="card tint mint stack"><h2>You're invited to ${esc(l.name)}</h2>
+    <span>${plural(l.members?.length || 0, 'player')} so far. Your one team counts in every league you join.</span>
+    <button class="btn block" data-action="join" data-id="${esc(l.id)}">Join league</button></div>`;
 }
 
 function welcomeView() {
   const t = S.team;
   return layout({
-    title: "You're in!",
-    sub: 'Your team is saved. You can change it until the premiere.',
+    title: "You're in",
+    sub: `Your team is saved. You can change it until ${esc(fmt(SEASON.lockAt))}.`,
     body: `
-      <section class="hero-card oak">
-        <div class="tapestry" style="height:12px"></div>
-        <div style="padding:16px 18px;display:flex;flex-direction:column;gap:6px">
-          <div class="label" style="color:var(--on-oak-muted);font-size:13px">Your five</div>
-          ${TIERS.map((tier) => `<div class="row" style="color:#FFF5E4"><span>${esc(nameOf(t.picks[tier.id]))}</span><span style="font-size:12px;color:var(--on-oak-muted)">${esc(tier.name)}</span></div>`).join('')}
-        </div>
-      </section>
+      <div class="stack" style="gap:8px">${TIERS.map((tier) => castRow(playerById[t.picks[tier.id]], null, null, null, tier.name)).join('')}</div>
       ${S.joinLeague ? joinCard() : ''}
-      <div class="card stack">
-        <h2>You're on the main leaderboard</h2>
-        <span class="sub">Everyone who plays is ranked there automatically. Playing solo? You're all set.</span>
-      </div>
-      <div class="card stack">
-        <h2>Playing with friends?</h2>
-        <span class="sub">Start a private league and send the link to your group chat. Your one team counts in every league you join.</span>
-        <button class="btn primary block" data-action="start-league">Start a league</button>
-        <span class="sub">Got an invite link from a friend? Open it and you'll get a "Join league" button.</span>
-      </div>
+      <section class="card stack"><h2>Bring your group chat</h2>
+        <span>Start a league and text everyone the link. Your one team counts in every league you join.</span>
+        <button class="btn primary block" data-action="start-league">Start a league</button></section>
       <a class="btn block" href="#/team">Go to my team</a>`,
   });
 }
+
+const boardTabs = (on) => `<div class="tabs"><a href="#/leagues" ${on === 'leagues' ? 'aria-current="true"' : ''}>My leagues</a><a href="#/everyone" ${on === 'everyone' ? 'aria-current="true"' : ''}>Everyone</a></div>`;
 
 function everyoneView() {
   // Teams the admin has hidden stay in their own leagues but not on the public board.
@@ -1188,14 +982,11 @@ function everyoneView() {
   const started = !!S.board.afterEpisode;
   return layout({
     title: 'Everyone',
-    sub: 'Every team in the game, on one leaderboard.',
-    body: `
-      ${seasonTrack()}
-      ${started
-        ? `${podium(rows)}${honours(rows)}${leaderboard(rows, `All players · ${plural(rows.length, 'team')}`)}`
-        : `<div class="card stack"><b>Standings start after the premiere.</b>
-            <span class="sub">Episodes 1 and 2 air ${esc(fmt(SEASON.lockAt))}. Every team shows up here once the first results are in.</span></div>
-          <a class="btn block" href="#/leagues">Go to my leagues</a>`}`,
+    sub: started ? `${plural(rows.length, 'team')} after episode ${S.board.afterEpisode}.` : 'Every team in the game, on one leaderboard.',
+    sky: true,
+    body: `<div class="sky" style="padding-bottom:${started ? 0 : 18}px">${boardTabs('everyone')}</div>
+      ${started ? `<div style="margin-top:-13px" class="stack">${standings(rows, true)}</div>${lastWeek(rows)}`
+        : `<div class="card stack" style="margin-top:8px"><h2>Nothing to rank yet</h2><span>The first points land the morning after the premiere, ${esc(fmt(SEASON.lockAt))}.</span></div>`}`,
   });
 }
 
@@ -1204,128 +995,94 @@ function leaguesView() {
   const tabs = S.leagues;
   if (!tabs.some((x) => x.id === S.tab)) S.tab = tabs[0]?.id ?? null;
   const league = S.leagues.find((l) => l.id === S.tab);
-  const started = !!S.board.afterEpisode;
+  const picker = tabs.length > 1 ? `<select id="league-select" data-action="pick-league" aria-label="Choose a league" style="margin-top:12px">
+    ${tabs.map((x) => `<option value="${esc(x.id)}" ${x.id === S.tab ? 'selected' : ''}>${esc(x.name)}${isDraft(x) ? ' (draft)' : ''}</option>`).join('')}</select>` : '';
 
-  let body;
-  if (!league) {
-    body = S.creating ? '' : `<div class="card stack"><b>You're not in a league yet.</b>
-      <span class="sub">Start one and send the invite link to your group chat, or open a friend's invite link to join theirs. Everyone who plays is also on the <a href="#/everyone">Everyone</a> leaderboard.</span>
-      <button class="btn primary block" data-action="start-league">Start a league</button></div>`;
-  } else if (isDraft(league)) {
-    body = draftLeagueBody(league) + (league.ownerUid === S.user.uid
-      ? `<button class="btn link" data-action="delete-league" data-id="${esc(league.id)}">Delete this league</button>`
-      : league.draft?.status === 'waiting' ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : '');
-  } else {
-    const byUid = Object.fromEntries((S.board.rows || []).map((r) => [r.uid, r]));
-    const rows = rerank(league.members.map((uid) => byUid[uid] ||
-      { uid, name: league.names?.[uid] || 'Player', total: 0, week: 0, correctWinner: false, captain: null, alive: null, prevRank: null }));
-    body = `
-      <div class="card stack">
-        <div class="row"><b>Invite friends</b><span class="meta">${plural(league.members.length, 'player')}</span></div>
-        <div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-          <button class="btn primary" data-action="copy-invite" data-id="${esc(league.id)}">Copy invite link</button>
-          <button class="btn" data-action="share" data-id="${esc(league.id)}">Share</button>
-        </div>
-      </div>
-      ${started ? podium(rows) + honours(rows) : ''}
-      ${leaderboard(rows, started ? 'Standings' : 'Members · points start after the premiere')}
-      ${league.ownerUid !== S.user.uid ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : `<button class="btn link" data-action="delete-league" data-id="${esc(league.id)}">Delete this league</button>`}`;
+  let body = '';
+  let towersUp = false;
+  if (league) {
+    const remove = league.ownerUid === S.user.uid ? `<button class="btn link" data-action="delete-league" data-id="${esc(league.id)}">Delete this league</button>`
+      : !isDraft(league) || league.draft?.status === 'waiting' ? `<button class="btn link" data-action="leave" data-id="${esc(league.id)}">Leave this league</button>` : '';
+    if (isDraft(league)) {
+      towersUp = league.draft?.status === 'done' && leagueRows(league).started;
+      body = draftLeagueBody(league) + remove;
+    } else {
+      const { rows, started } = leagueRows(league);
+      towersUp = started;
+      body = `${standings(rows, started)}${started ? lastWeek(rows) : ''}
+        <section class="card stack"><h2>Bring more people</h2><span>${started ? 'New teams can\'t join once the season starts, but friends who already play can.' : 'Text the link to your group chat. They\'ll join as soon as they sign in.'}</span>${inviteButtons(league)}</section>${remove}`;
+    }
   }
-
   return layout({
-    title: 'Round table',
-    body: `
+    title: league && !S.creating ? league.name : 'Leagues',
+    sub: league && towersUp ? 'Taller towers have more points.' : '',
+    sky: true,
+    body: `<div class="sky" style="padding-bottom:${towersUp && !S.creating ? 0 : 18}px">${boardTabs('leagues')}${picker}</div>
       ${S.joinLeague ? joinCard() : ''}
-      ${seasonTrack()}
-      ${S.creating ? createForm(true) : ''}
-      ${tabs.length ? `<div class="league-pick">
-        <label for="league-select">Your league${tabs.length > 1 ? 's' : ''}</label>
-        <div class="row">
-          <select id="league-select" data-action="pick-league">
-            ${tabs.map((x) => `<option value="${esc(x.id)}" ${x.id === S.tab ? 'selected' : ''}>${esc(x.name)}${isDraft(x) ? ' · Draft' : ''}</option>`).join('')}
-          </select>
-          <button class="btn" data-action="start-league" aria-pressed="${!!S.creating}" style="flex:none;color:var(--crimson)">+ New</button>
-        </div>
-      </div>` : ''}
-      ${body}
-      ${S.creating || league ? '' : createForm(false)}
-      <p class="fine">${DISCLAIMER}</p>`,
+      ${S.creating || !league ? createForm() : ''}
+      ${body ? `<div class="stack" ${towersUp && !S.creating ? 'style="margin-top:-13px"' : ''}>${body}</div>` : ''}
+      ${league && !S.creating ? '<button class="btn block" data-action="start-league">Start another league</button>' : ''}`,
   });
 }
 
-function createForm(featured) {
-  return `<form class="card stack ${featured ? 'gold' : ''}" data-action="create-league">
-    ${featured ? '<h2>Name your league</h2><span class="sub">Then copy the invite link into your group chat.</span>' : ''}
-    ${featured ? '' : '<h2>Start a private league</h2><span class="sub">Name it, then send the invite link to your friends.</span>'}
+function createForm() {
+  return `<form class="card stack" data-action="create-league" style="margin-top:4px">
+    <h2>Start a league</h2><span>Name it, then text the link to your friends.</span>
     <label class="field" for="lname">League name
-      <input id="lname" name="name" type="text" maxlength="40" placeholder="e.g. Castle Crew" required ${featured ? 'autofocus' : ''}></label>
-    <fieldset class="modes"><legend>League type</legend>
+      <input id="lname" name="name" type="text" maxlength="40" placeholder="Thursday Club" required></label>
+    <fieldset class="modes"><legend>How should it work?</legend>
       <label class="mode"><input type="radio" name="mode" value="classic" checked>
-        <span><b>Classic</b><small>Any size. Everyone uses their main team, and players can be shared.</small></span></label>
+        <span><b>Classic</b><small>Any number of friends. Everyone uses their main team.</small></span></label>
       <label class="mode"><input type="radio" name="mode" value="draft">
-        <span><b>Draft league</b><small>${DRAFT_MIN}–${DRAFT_MAX} friends take turns picking. Nobody shares a player. Separate draft teams.</small></span></label>
+        <span><b>Draft</b><small>${DRAFT_MIN} to ${DRAFT_MAX} friends take turns picking, and nobody shares a player.</small></span></label>
     </fieldset>
     <label class="field draft-only" for="lhours">Time per pick
-      <select id="lhours" name="hours">${PICK_HOURS.map((h) => `<option value="${h}" ${h === DEFAULT_PICK_HOURS ? 'selected' : ''}>${h} hour${h > 1 ? 's' : ''}</option>`).join('')}</select></label>
-    <button class="btn ${featured ? 'primary' : 'outline-gold'} block" type="submit">Create league</button>
+      <select id="lhours" name="hours">${PICK_HOURS.map((h) => `<option value="${h}" ${h === DEFAULT_PICK_HOURS ? 'selected' : ''}>${plural(h, 'hour')}</option>`).join('')}</select></label>
+    <button class="btn primary block" type="submit">Create league</button>
+    ${S.creating && S.leagues.length ? '<button class="btn block" type="button" data-action="cancel-league">Cancel</button>' : ''}
   </form>`;
 }
 
 function rulesView() {
-  return layout({
-    title: 'How it works',
-    body: `
-      <div class="tabs" role="tablist" aria-label="How it works">
-        <button role="tab" aria-selected="${S.rulesTab !== 'new'}" data-action="rules-tab" data-id="game">The game</button>
-        <button role="tab" aria-selected="${S.rulesTab === 'new'}" data-action="rules-tab" data-id="new">New to the show?</button>
-      </div>
-      ${S.rulesTab === 'new' ? `
-      <section class="hero-card oak"><div class="tapestry" style="height:12px"></div>
-        <div style="padding:18px;display:flex;flex-direction:column;gap:10px">
-          <h2 style="color:#FFF5E4;font-size:24px">The show in 30 seconds</h2>
-          <p style="margin:0;color:var(--on-oak)">${PLAYERS.length} celebrities live in a Scottish castle. A few are secretly <b style="color:var(--gold-light)">Traitors</b>; everyone else is a <b style="color:var(--gold-light)">Faithful</b>. The Traitors "murder" Faithfuls in secret, while the group tries to vote the Traitors out at the round table. Whoever's left at the end splits the prize, unless a Traitor makes it to the end.</p>
-          <a class="btn primary" style="align-self:flex-start" href="https://www.peacocktv.com/" target="_blank" rel="noopener">Watch on Peacock ↗</a>
-        </div></section>
-      <section class="card">
-        <h2 style="margin:4px 0 2px">Words you'll hear</h2>
+  const tab = S.rulesTab;
+  const line = (p, t, d = '') => `<div class="pline"><span class="p">${typeof p === 'number' ? plus(p) : p}</span><span><b>${t}</b>${d ? `<small>${d}</small>` : ''}</span></div>`;
+  const block = (tint, title, art, lines) => `<section class="card tint ${tint} stack" style="gap:14px"><div class="cardhead"><h2>${title}</h2>${draw(art)}</div>${lines.join('')}</section>`;
+  const text = (title, ...ps) => `<section class="card stack"><h2>${title}</h2>${ps.map((p) => `<span>${p}</span>`).join('')}</section>`;
+  const views = {
+    points: `
+      ${block('peach', 'Your players', 'torch', [
+        line(POINTS.survive, 'Survive an episode'), line(POINTS.shield, 'Win a shield'), line(POINTS.recruited, 'Get recruited', 'A Faithful who turns Traitor'),
+        line(POINTS.finale, 'Make the finale'), line(POINTS.win, 'Win the season', 'If they share the win, each one gets it'), line(POINTS.winTraitor, 'Win as a Traitor', `Instead of the ${POINTS.win}`)])}
+      ${block('peri', 'Your captain', 'candle', [line('<span class="pts-sign">×</span>2', 'Double for the week', 'Pick one before each Thursday episode')])}
+      ${block('pink', 'Your calls', 'mask', [
+        line(POINTS.traitorGuess, 'Each Traitor you name', `Up to ${TRAITOR_GUESSES}, before the premiere`), line(POINTS.banishCall, 'Call the banishment', 'One guess a week'), line(POINTS.murderCall, 'Call the murder', 'One guess a week')])}
+      <span>Tied? It goes to whoever called the winner. If several players win together, naming any of them counts.</span>`,
+    game: `
+      ${text('Pick your five', `Choose one player from each of the five tiers before ${esc(fmt(SEASON.lockAt))}. After that, teams are locked.`)}
+      ${text('Every week', 'Name a captain, who scores double. If you forget, last week\'s captain stays on as long as they\'re still in the game.', 'Then call who gets banished and who gets murdered. Everything locks when the episode starts. In a week with two episodes, being right about either one counts.')}
+      ${text('When you lose someone', `Swap in a player from the same tier, and they start scoring from the next episode. You get ${MAX_REPLACEMENTS} swaps a season. After that, an empty seat stays empty.`)}
+      ${text('Leagues', 'Everyone is on the main leaderboard. You can also start a league and text the link to your friends. Your one team counts in every classic league you join.', `Draft leagues are for ${DRAFT_MIN} to ${DRAFT_MAX} friends. You take turns picking, nobody can share a player, and your draft team is separate from your main one. Your calls and guesses count in both.`)}`,
+    new: `
+      ${text('The show in 30 seconds', `${PLAYERS.length} celebrities live in a Scottish castle. A few are secretly Traitors, and everyone else is a Faithful. The Traitors "murder" Faithfuls in secret, while the group tries to vote the Traitors out at the round table.`, 'Whoever is left at the end splits the prize, unless a Traitor makes it that far.', '<a class="btn primary block" href="https://www.peacocktv.com/" target="_blank" rel="noopener">Watch on Peacock</a>')}
+      <section class="card"><h2 style="margin-bottom:6px">Words you'll hear</h2>
         ${[['Faithfuls', "Most of the cast. They're trying to find and banish the Traitors."],
-          ['Traitors', 'A secret few, chosen by the host on night one. Most nights they secretly pick a Faithful to "murder".'],
+          ['Traitors', 'A secret few, chosen on night one. Most nights they pick a Faithful to "murder".'],
           ['Murder', "The Traitors' victim. They're out of the game by breakfast."],
-          ['Round table', 'Everyone debates, then votes. The player with the most votes is banished and reveals whether they were a Traitor.'],
-          ['Banishment', 'Being voted out at the round table.'],
-          ['Shield', 'Won in missions. Protects the holder from being murdered that night, but not from banishment.'],
-          ['Recruitment', 'The Traitors can sometimes recruit a Faithful to join them.']]
-          .map(([k, v]) => `<div class="gloss"><b>${k}</b><div>${v}</div></div>`).join('')}
-      </section>
-      <section class="card" style="background:#A6E8C8"><b>How that turns into points</b>
-        <div style="font-size:14px;margin-top:4px">Your players score for every episode they survive (+${POINTS.survive}), every shield (+${POINTS.shield}), making the finale (+${POINTS.finale}) and winning (+${POINTS.win}). Murdered or banished players stop scoring, and you can replace them from the same tier.</div>
-      </section>` : `
-      <div class="prose">
-        <p>The Trust Fund is a free fan fantasy game for The Traitors Season 5 on Peacock.</p>
-        <ol>
-          <li>Before the premiere (${esc(fmt(SEASON.lockAt))}), pick 5 players: one from each tier, from headliners to wildcards.</li>
-          <li>Each week, pick a captain. Your captain scores double for that week's episodes. Forget to pick one and last week's captain stays on, as long as they're still in the game.</li>
-          <li>If one of your players is murdered, banished or leaves, pick a replacement from the same tier. They score from the next episode. You get ${MAX_REPLACEMENTS} replacements for the whole season; after that, a lost player's chair stays empty.</li>
-          <li>Bonus calls: before the premiere, name up to ${TRAITOR_GUESSES} players you think are Traitors (+${POINTS.traitorGuess} each one you get right). Each week, call who gets banished at the round table (+${POINTS.banishCall} if you're right).</li>
-        </ol>
-        <h2>Points</h2>
-        <ul>
-          <li>Survive an episode: +${POINTS.survive}</li>
-          <li>Win a shield: +${POINTS.shield}</li>
-          <li>Make the finale: +${POINTS.finale}</li>
-          <li>Win the season: +${POINTS.win}</li>
-        </ul>
-        <p>No negative points. Your captain doubles their own points, not bonus calls. Ties are broken by your "who wins the season" call.</p>
-        <h2>Leagues</h2>
-        <p>Everyone is on the main leaderboard. Start a private league and share the invite link. Your one team counts in every league you join.</p>
-        <p><b>Draft leagues</b> are for ${DRAFT_MIN}–${DRAFT_MAX} friends who want their own players. You take turns picking in a snake order (1-2-3-4, then 4-3-2-1), one player per tier, and nobody in the league can have the same player. Each pick has a time limit, then the best player left is picked for you. The draft has to finish before the premiere. Your draft team is separate from your main team and has its own captains and ${MAX_REPLACEMENTS} replacements (only players nobody in that league has). Your banishment calls, Traitor guesses and winner call come from your main team.</p>
-        <h2>The fine print</h2>
-        <p>${DISCLAIMER} <a href="privacy.html">Privacy policy</a>.</p>
-      </div>
-      `}
-      ${S.admin ? '<a href="admin.html">Admin: log episode results</a>' : ''}
-      ${S.user ? '<button class="btn block" data-action="signout">Sign out</button>' : ''}
-      ${DEMO ? '<button class="btn link" data-action="demo-reset">Reset demo data</button>' : ''}`,
+          ['Round table', 'Everyone debates, then votes. The player with the most votes is banished.'],
+          ['Shield', 'Won in missions. It protects the holder from murder that night, but not from banishment.'],
+          ['Recruitment', 'The Traitors can sometimes offer a Faithful the chance to join them.']]
+          .map(([k, v]) => `<div class="gloss"><b>${k}</b><div>${v}</div></div>`).join('')}</section>`,
+  };
+  return layout({
+    title: { points: 'How points work', game: 'How to play', new: 'New to the show?' }[tab],
+    sub: tab === 'points' ? 'You never lose points, even when you lose a player.' : '',
+    body: `
+      <div class="tabs" role="tablist" aria-label="Rules">${[['points', 'Points'], ['game', 'How to play'], ['new', 'The show']].map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" data-action="rules-tab" data-id="${k}">${l}</button>`).join('')}</div>
+      ${views[tab]}
+      ${S.admin ? '<a class="btn block" href="admin.html">Admin: log results</a>' : ''}
+      ${S.user ? '<button class="btn block" data-action="signout">Sign out</button>' : `<a class="btn primary block" href="#/join">Pick your five</a>`}
+      ${DEMO ? '<button class="btn link" data-action="demo-reset">Reset demo data</button>' : ''}
+      <p class="fine">${DISCLAIMER} <a href="privacy.html">Privacy policy</a></p>`,
   });
 }
 
@@ -1352,17 +1109,18 @@ app.addEventListener('change', (e) => {
     const pickHours = Number(e.target.value);
     return act(async () => { await S.store.setDraft(l.id, { ...l.draft, pickHours }); await refresh(); });
   }
-  if (e.target.dataset.action !== 'banish-call') return;
+  if (e.target.dataset.action !== 'weekly-call') return;
   const id = e.target.value;
+  const { field } = CALLS[e.target.dataset.id];
   const n = now();
-  const err = id ? canCallBanishment(id, S.results, n) : null;
+  const err = id ? canMakeCall(id, S.results, n) : null;
   if (err) { S.msg = err; return render(); }
   const week = openWeek(n).week;
   act(async () => {
-    const banishCalls = { ...(S.team.banishCalls || {}) };
-    if (id) banishCalls[week] = id; else delete banishCalls[week];
-    await S.store.updateTeam(S.user.uid, { banishCalls });
-    S.team.banishCalls = banishCalls;
+    const calls = { ...(S.team[field] || {}) };
+    if (id) calls[week] = id; else delete calls[week];
+    await S.store.updateTeam(S.user.uid, { [field]: calls });
+    S.team[field] = calls;
   });
 });
 
@@ -1403,14 +1161,9 @@ app.addEventListener('click', (e) => {
         await acceptInvite();
       });
     case 'tier':
-      S.draft.tier = tier; return render();
-    case 'pick': {
-      const d = S.draft;
-      d.picks[d.tier] = id;
-      const nextOpen = TIERS.find((t) => !d.picks[t.id]);
-      if (nextOpen) d.tier = nextOpen.id;
-      return render();
-    }
+      S.draft.tier = tier; window.scrollTo(0, 0); return render();
+    case 'pick':
+      S.draft.picks[S.draft.tier] = id; return render();
     case 'cancel-edit':
       S.draft = null; return;
     case 'calendar':
@@ -1418,6 +1171,12 @@ app.addEventListener('click', (e) => {
     case 'a2hs-ok':
       try { localStorage.setItem('tf-a2hs', '1'); } catch { /* storage off */ }
       return render();
+    case 'cast-all':
+      S.castAll = !S.castAll; S.castFilter = 'all'; return render();
+    case 'cancel-league':
+      S.creating = false; return render();
+    case 'copy-page':
+      return act(async () => { await navigator.clipboard.writeText(location.href.split('#')[0]); S.msg = 'Link copied. Paste it into Safari or Chrome.'; });
     case 'cast-filter':
       S.castFilter = id; return render();
     case 'rules-tab':
@@ -1452,6 +1211,7 @@ app.addEventListener('click', (e) => {
           traitorGuesses: d.traitorGuesses,
           captains: S.team?.captains || {},
           banishCalls: S.team?.banishCalls || {},
+          murderCalls: S.team?.murderCalls || {},
           replacements: S.team?.replacements || [],
         }, !S.team);
         const newName = d.displayName.trim().slice(0, 24);
@@ -1529,7 +1289,7 @@ app.addEventListener('click', (e) => {
       const league = S.leagues.find((l) => l.id === id);
       const data = { title: 'The Trust Fund', text: league ? `Join my league "${league.name}" on The Trust Fund, a free fan fantasy game for The Traitors.` : 'Join my league on The Trust Fund, a free fan fantasy game for The Traitors.', url: inviteLink(id, league?.name) };
       if (navigator.share) return navigator.share(data).catch(() => {});
-      return act(() => navigator.clipboard.writeText(data.url));
+      return act(async () => { await navigator.clipboard.writeText(data.url); el.textContent = 'Link copied'; S.msg = 'Invite link copied. Paste it into a text.'; });
     }
     case 'demo-reset':
       return S.store.reset?.();
@@ -1552,7 +1312,7 @@ app.addEventListener('click', (e) => {
     case 'draft-tier':
       S.draftTier = Number(id); S.draftConfirm = null; return render();
     case 'draft-choose':
-      S.draftConfirm = id; window.scrollTo({ top: 0, behavior: 'smooth' }); return render();
+      S.draftConfirm = id; return render();
     case 'draft-cancel':
       S.draftConfirm = null; return render();
     case 'draft-pick': {

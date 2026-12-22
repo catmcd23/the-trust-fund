@@ -1,16 +1,17 @@
 // The weekly poll: one question a week, chosen automatically, so there's nothing to write.
 // Voting closes when the week's episode airs; factual questions are checked against the results.
 import { WEEKS, PLAYERS } from './data.js';
-import { castStatus, isOutBefore } from './scoring.js';
+import { castStatus, isOutBefore, winnersOf } from './scoring.js';
 
 const Q = {
-  murder: { text: 'Who gets murdered this week?', reveal: 'murdered' },
+  suspect: { text: 'Who is acting the most suspicious?', reveal: null },
   shield: { text: 'Who wins a shield this week?', reveal: 'shield' },
   winner: { text: 'Who wins the season?', reveal: 'winner' },
   mvp: { text: "Who's playing the best game right now?", reveal: null },
 };
 // Week number → question. Week 1 covers the two premiere episodes.
-const ROTATION = { 1: 'murder', 2: 'winner', 3: 'shield', 4: 'murder', 5: 'mvp', 6: 'shield', 7: 'murder', 8: 'winner', 9: 'murder', 10: 'winner' };
+// Banishments and murders aren't here: those are weekly calls, worth points.
+const ROTATION = { 1: 'winner', 2: 'suspect', 3: 'shield', 4: 'mvp', 5: 'suspect', 6: 'shield', 7: 'winner', 8: 'mvp', 9: 'shield', 10: 'winner' };
 
 export function pollFor(week) {
   const w = WEEKS.find((x) => x.week === Number(week));
@@ -29,7 +30,7 @@ export function pollOptions(poll, results) {
 export function pollAnswer(poll, results) {
   if (!poll.reveal) return null;
   const eps = poll.episodes.filter((e) => results?.episodes?.[e]);
-  if (poll.reveal === 'winner') return results?.season?.winner ? [results.season.winner] : null;
+  if (poll.reveal === 'winner') { const w = winnersOf(results?.season); return w.length ? w : null; }
   if (eps.length < poll.episodes.length) return null;
   const key = poll.reveal === 'shield' ? 'shields' : 'murdered';
   return [...new Set(eps.flatMap((e) => results.episodes[e][key] || []))];

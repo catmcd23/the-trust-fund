@@ -1,8 +1,8 @@
 // Pure game logic: no DOM, no Firebase. Covered by tests/scoring.test.js.
 //
 // results = {
-//   episodes: { [n]: { murdered: [id], banished: [id], left: [id], shields: [id] } },
-//   season:   { finalists: [id], winner: id | null },
+//   episodes: { [n]: { murdered: [id], banished: [id], left: [id], shields: [id], recruited: [id] } },
+//   season:   { finalists: [id], winners: [id] },     // several winners can share the win
 //   traitors: [id],                                  // the original Traitors, revealed in the premiere
 // }
 // team = {
@@ -10,13 +10,14 @@
 //   winnerPick: id,
 //   traitorGuesses: [id, id, id],                    // optional, locks with the team
 //   captains: { [week]: id },
-//   banishCalls: { [week]: id },                     // optional weekly prediction
+//   banishCalls: { [week]: id },                     // optional weekly predictions
+//   murderCalls: { [week]: id },
 //   replacements: [{ tier, playerId, fromEpisode }], // at most MAX_REPLACEMENTS
 // }
 
 import { PLAYERS, TIERS, WEEKS, FINALE_EPISODE, SEASON, playerById } from './data.js';
 
-export const POINTS = { survive: 1, shield: 3, finale: 5, win: 10, captainMultiplier: 2, traitorGuess: 3, banishCall: 2 };
+export const POINTS = { survive: 1, shield: 3, recruited: 3, finale: 5, win: 10, winTraitor: 15, captainMultiplier: 2, traitorGuess: 3, banishCall: 2, murderCall: 3 };
 export const MAX_REPLACEMENTS = 3;
 export const TRAITOR_GUESSES = 3;
 const OUT_KINDS = ['murdered', 'banished', 'left'];
@@ -44,6 +45,33 @@ export function castStatus(results, uptoEp = Infinity) {
     }
   }
   return status;
+}
+
+// Everyone who won. Older saves hold a single `winner`.
+export function winnersOf(season) {
+  if (season?.winners?.length) return season.winners;
+  return season?.winner ? [season.winner] : [];
+}
+
+// The original Traitors plus anyone recruited so far.
+export function allTraitors(results) {
+  const ids = new Set(results?.traitors || []);
+  for (const n of loggedEpisodes(results)) for (const id of results.episodes[n].recruited || []) ids.add(id);
+  return ids;
+}
+
+// What one player earned in one episode, before any captain doubling. Every score uses this.
+export function episodePoints(id, n, results, status = castStatus(results), traitors = allTraitors(results)) {
+  if (!status[id] || isOutBefore(status, id, n)) return 0;
+  const r = results.episodes[n];
+  let pts = status[id].outEp !== n ? POINTS.survive : 0;
+  if ((r.shields || []).includes(id)) pts += POINTS.shield;
+  if ((r.recruited || []).includes(id)) pts += POINTS.recruited;
+  if (n === FINALE_EPISODE) {
+    if ((results.season?.finalists || []).includes(id)) pts += POINTS.finale;
+    if (winnersOf(results.season).includes(id)) pts += traitors.has(id) ? POINTS.winTraitor : POINTS.win;
+  }
+  return pts;
 }
 
 export function isOutBefore(status, id, ep) {
@@ -80,26 +108,27 @@ export function captainFor(team, week, results, status = castStatus(results)) {
 // True when this week's captain was kept from an earlier week rather than picked this week.
 export const captainCarried = (team, week) => !(team?.captains?.[week] || team?.captains?.[String(week)]);
 
+// How many weekly calls were right. A week with two episodes counts if either one matches.
+function callHits(calls, kind, results) {
+  return Object.entries(calls || {}).filter(([week, id]) => {
+    const w = WEEKS.find((x) => String(x.week) === String(week));
+    return w && id && w.episodes.some((ep) => (results?.episodes?.[ep]?.[kind] || []).includes(id));
+  }).length;
+}
+
 export function scoreTeam(team, results) {
   const status = castStatus(results);
-  const season = results?.season || {};
+  const allT = allTraitors(results);
   const byPlayer = {};
   const byEpisode = {};
   let total = 0;
 
   for (const n of loggedEpisodes(results)) {
-    const r = results.episodes[n];
     const captain = captainFor(team, weekOfEpisode(n), results, status);
     let epTotal = 0;
     for (const id of Object.values(rosterAt(team, n))) {
       if (!status[id] || isOutBefore(status, id, n)) continue;
-      let pts = 0;
-      if (status[id].outEp !== n) pts += POINTS.survive;
-      if ((r.shields || []).includes(id)) pts += POINTS.shield;
-      if (n === FINALE_EPISODE) {
-        if ((season.finalists || []).includes(id)) pts += POINTS.finale;
-        if (season.winner === id) pts += POINTS.win;
-      }
+      let pts = episodePoints(id, n, results, status, allT);
       if (captain === id) pts *= POINTS.captainMultiplier;
       byPlayer[id] = (byPlayer[id] || 0) + pts;
       epTotal += pts;
@@ -112,23 +141,22 @@ export function scoreTeam(team, results) {
   const traitors = new Set(results?.traitors || []);
   const traitorHits = [...new Set(team.traitorGuesses || [])].slice(0, TRAITOR_GUESSES).filter((id) => traitors.has(id)).length;
   const traitorPoints = traitorHits * POINTS.traitorGuess;
-  let banishPoints = 0;
-  let banishHits = 0;
-  for (const [week, id] of Object.entries(team.banishCalls || {})) {
-    const w = WEEKS.find((x) => String(x.week) === String(week));
-    if (!w || !id) continue;
-    if (w.episodes.some((ep) => (results?.episodes?.[ep]?.banished || []).includes(id))) { banishHits++; banishPoints += POINTS.banishCall; }
-  }
+  const banishHits = callHits(team.banishCalls, 'banished', results);
+  const murderHits = callHits(team.murderCalls, 'murdered', results);
+  const banishPoints = banishHits * POINTS.banishCall;
+  const murderPoints = murderHits * POINTS.murderCall;
+  const callPoints = traitorPoints + banishPoints + murderPoints;
   const playerPoints = total;
-  total += traitorPoints + banishPoints;
+  total += callPoints;
 
   return {
     total,
     playerPoints,
-    bonus: { traitorHits, traitorPoints, banishHits, banishPoints },
+    bonus: { traitorHits, traitorPoints, banishHits, banishPoints, murderHits, murderPoints, total: callPoints },
     byPlayer,
     byEpisode,
-    correctWinner: !!season.winner && team.winnerPick === season.winner,
+    // If several players won together, naming any of them counts.
+    correctWinner: winnersOf(results?.season).includes(team.winnerPick),
   };
 }
 
@@ -187,7 +215,8 @@ export function canSetCaptain(team, playerId, results, now = new Date()) {
   return null;
 }
 
-export function canCallBanishment(playerId, results, now = new Date()) {
+// Used for both weekly calls: the banishment and the murder.
+export function canMakeCall(playerId, results, now = new Date()) {
   const w = openWeek(now);
   if (!w) return 'The season is over.';
   if (!playerById[playerId]) return 'Pick a player.';
@@ -259,7 +288,9 @@ export function buildLeaderboard(teams, results, nowIso = new Date().toISOString
   const week = lastEp ? weekOfEpisode(lastEp) : null;
   const before = week ? resultsBeforeWeek(results, week) : null;
   const prev = before && loggedEpisodes(before).length ? Object.fromEntries(rankTeams(teams, before).map((t) => [t.uid, t])) : {};
-  const weekBanished = new Set(week ? WEEKS.find((w) => w.week === week).episodes.flatMap((e) => results.episodes?.[e]?.banished || []) : []);
+  const weekOuts = (kind) => new Set(week ? WEEKS.find((w) => w.week === week).episodes.flatMap((e) => results.episodes?.[e]?.[kind] || []) : []);
+  const weekBanished = weekOuts('banished');
+  const weekMurdered = weekOuts('murdered');
   // How many teams picked each player (and captained them in the latest week).
   const ownership = {};
   const captained = {};
@@ -283,7 +314,9 @@ export function buildLeaderboard(teams, results, nowIso = new Date().toISOString
       prevRank: prev[t.uid]?.rank ?? null,
       week: t.score.total - (prev[t.uid]?.score.total ?? 0),
       alive: stillStanding(t, results),
+      calls: t.score.bonus.total,
       called: !!(week && weekBanished.has(t.banishCalls?.[week])),
+      calledMurder: !!(week && weekMurdered.has(t.murderCalls?.[week])),
       correctWinner: t.score.correctWinner,
       captain: week ? captainFor(t, week, results) : null,
       ...(t.hidden ? { hidden: true } : {}),
@@ -320,6 +353,7 @@ export function buildPublicTeams(teams, results, board, nowIso = new Date().toIS
       })),
       captains: Object.fromEntries([...aired].map((w) => [w, captainFor(t, w, results, status)]).filter(([, id]) => id)),
       banishCalls: onlyAired(t.banishCalls),
+      murderCalls: onlyAired(t.murderCalls),
       traitorGuesses: (results?.traitors || []).length ? (t.traitorGuesses || []) : [],
       bonus: score.bonus,
       replacementsUsed: (t.replacements || []).length,
@@ -333,20 +367,8 @@ export function buildPublicTeams(teams, results, board, nowIso = new Date().toIS
 // Points each cast member has earned (no captain bonus), for The castle page.
 export function castScores(results) {
   const status = castStatus(results);
-  const season = results?.season || {};
-  const pts = Object.fromEntries(PLAYERS.map((p) => [p.id, 0]));
-  for (const n of loggedEpisodes(results)) {
-    const r = results.episodes[n];
-    for (const p of PLAYERS) {
-      if (isOutBefore(status, p.id, n)) continue;
-      if (status[p.id].outEp !== n) pts[p.id] += POINTS.survive;
-      if ((r.shields || []).includes(p.id)) pts[p.id] += POINTS.shield;
-      if (n === FINALE_EPISODE) {
-        if ((season.finalists || []).includes(p.id)) pts[p.id] += POINTS.finale;
-        if (season.winner === p.id) pts[p.id] += POINTS.win;
-      }
-    }
-  }
+  const byEp = castPointsByEpisode(results);
+  const pts = Object.fromEntries(PLAYERS.map((p) => [p.id, Object.values(byEp).reduce((a, ep) => a + ep[p.id], 0)]));
   return PLAYERS.map((p) => ({ ...p, pts: pts[p.id], outEp: status[p.id].outEp, how: status[p.id].how }))
     .sort((a, b) => {
       const aIn = a.outEp === null, bIn = b.outEp === null;
@@ -360,23 +382,9 @@ export function castScores(results) {
 // Points each cast member earned in each logged episode (before any captain doubling).
 export function castPointsByEpisode(results) {
   const status = castStatus(results);
-  const season = results?.season || {};
-  const out = {};
-  for (const n of loggedEpisodes(results)) {
-    const r = results.episodes[n];
-    out[n] = {};
-    for (const p of PLAYERS) {
-      if (isOutBefore(status, p.id, n)) { out[n][p.id] = 0; continue; }
-      let pts = status[p.id].outEp !== n ? POINTS.survive : 0;
-      if ((r.shields || []).includes(p.id)) pts += POINTS.shield;
-      if (n === FINALE_EPISODE) {
-        if ((season.finalists || []).includes(p.id)) pts += POINTS.finale;
-        if (season.winner === p.id) pts += POINTS.win;
-      }
-      out[n][p.id] = pts;
-    }
-  }
-  return out;
+  const traitors = allTraitors(results);
+  return Object.fromEntries(loggedEpisodes(results).map((n) =>
+    [n, Object.fromEntries(PLAYERS.map((p) => [p.id, episodePoints(p.id, n, results, status, traitors)]))]));
 }
 
 // Every possible team (one player per tier) scored on the given points, no captain.
@@ -430,20 +438,26 @@ export function weekRecap(team, results) {
       if (status[id].outEp === n) row.events.push(status[id].how);
       else row.events.push('survived');
       if ((r.shields || []).includes(id)) row.events.push('shield');
+      if ((r.recruited || []).includes(id)) row.events.push('recruited');
       if (n === FINALE_EPISODE && (season.finalists || []).includes(id)) row.events.push('finalist');
-      if (n === FINALE_EPISODE && season.winner === id) row.events.push('winner');
+      if (n === FINALE_EPISODE && winnersOf(season).includes(id)) row.events.push('winner');
     }
   }
   const list = Object.values(players).map((p) => ({ ...p, captain: p.id === captain, pts: p.base * (p.id === captain ? POINTS.captainMultiplier : 1) }));
-  const call = team.banishCalls?.[week] || team.banishCalls?.[String(week)] || null;
-  const callHit = !!call && eps.some((n) => (results.episodes[n].banished || []).includes(call));
+  const callFor = (calls, kind, points) => {
+    const id = calls?.[week] || calls?.[String(week)] || null;
+    const hit = !!id && eps.some((n) => (results.episodes[n][kind] || []).includes(id));
+    return { id, hit, points: hit ? points : 0 };
+  };
+  const banish = callFor(team.banishCalls, 'banished', POINTS.banishCall);
+  const murder = callFor(team.murderCalls, 'murdered', POINTS.murderCall);
   const traitorPoints = week === 1 ? scoreTeam(team, results).bonus.traitorPoints : 0;
   const weekPoints = Object.fromEntries(PLAYERS.map((p) => [p.id, eps.reduce((a, n) => a + (byEp[n][p.id] || 0), 0)]));
   const mineBase = list.reduce((a, p) => a + p.base, 0);
   return {
     week, episodes: eps, players: list, captain,
-    call, callHit, callPoints: callHit ? POINTS.banishCall : 0, traitorPoints,
-    total: list.reduce((a, p) => a + p.pts, 0) + (callHit ? POINTS.banishCall : 0) + traitorPoints,
+    banish, murder, traitorPoints,
+    total: list.reduce((a, p) => a + p.pts, 0) + banish.points + murder.points + traitorPoints,
     bench: benchmark(weekPoints, mineBase, list.map((p) => p.id)),
   };
 }
